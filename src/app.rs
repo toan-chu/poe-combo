@@ -285,8 +285,8 @@ impl App {
                 ui.add_space(10.0);
                 ui.separator();
                 ui.horizontal(|ui| {
-                    if target == Capture::Toggle && ui.button("Use F9").clicked() {
-                        button = Some(Button::F9);
+                    if target == Capture::Toggle && ui.button("Use `").clicked() {
+                        button = Some(Button::BACKTICK);
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.button("Cancel").clicked() {
@@ -1035,7 +1035,7 @@ mod tests {
                 output.textures_delta.clear();
                 shapes = output.shapes;
             }
-            for label in ["Test with TXT", "+ Add step", "Clear", "×", "F9"] {
+            for label in ["Test with TXT", "+ Add step", "Clear", "×", "`"] {
                 let rect = shapes
                     .iter()
                     .find_map(|item| match &item.shape {

@@ -380,7 +380,8 @@ fn install_hooks() -> io::Result<Teardown> {
 
 /// A second way to hear the keyboard. On some PCs the low-level keyboard hook never
 /// receives keys (other software in the hook chain), while raw input still does.
-/// Raw input cannot hold a key back, so F9 also reaches the game when heard only here.
+/// Raw input cannot hold a key back, so the arm/pause key also reaches the game when
+/// heard only here.
 fn listen_raw_keyboard(module: windows_sys::Win32::Foundation::HMODULE) {
     use windows_sys::Win32::UI::Input::{RAWINPUTDEVICE, RIDEV_INPUTSINK, RegisterRawInputDevices};
     let class: Vec<u16> = "PoEComboRawInput".encode_utf16().chain([0]).collect();
@@ -923,6 +924,7 @@ pub fn key_for_egui(key: egui::Key) -> Option<Button> {
     } else {
         match key {
             K::Space => 0x20,
+            K::Backtick => 0xC0,
             K::Tab => 0x09,
             K::Backspace => 0x08,
             K::ArrowLeft => 0x25,

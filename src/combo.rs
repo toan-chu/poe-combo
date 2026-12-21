@@ -11,6 +11,8 @@ impl Button {
     pub const ENTER: Self = Self::Key(0x0D);
     pub const ESCAPE: Self = Self::Key(0x1B);
     pub const F9: Self = Self::Key(0x78);
+    /// The ` key under Esc, the default arm/pause button.
+    pub const BACKTICK: Self = Self::Key(0xC0);
 
     pub fn bindable(self) -> bool {
         match self {
@@ -39,6 +41,7 @@ impl Button {
             Self::ENTER => "Enter".into(),
             Self::ESCAPE => "Esc".into(),
             Self::Key(0x20) => "Space".into(),
+            Self::BACKTICK => "`".into(),
             Self::Key(0x25) => "Left arrow".into(),
             Self::Key(0x26) => "Up arrow".into(),
             Self::Key(0x27) => "Right arrow".into(),

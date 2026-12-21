@@ -9,7 +9,7 @@ App Windows cho người chơi cần điều khiển bằng một tay hoặc b�
 ## Trải nghiệm
 
 1. Lần đầu mở Settings để chọn Path of Exile 2 hoặc Path of Exile 1 và cấu hình combo. Mỗi game có thể lưu nhiều combo với các nút kích hoạt riêng.
-2. Mở cửa sổ ghi nút rồi bấm phím, nút hông hoặc cuộn. Chuột trái, phải và giữa dùng nút chọn riêng trong cửa sổ. Phím bật/tạm dừng có lựa chọn **Use F9**.
+2. Mở cửa sổ ghi nút rồi bấm phím, nút hông hoặc cuộn. Chuột trái, phải và giữa dùng nút chọn riêng trong cửa sổ. Phím bật/tạm dừng có lựa chọn **Use `` ` ``**.
 3. Thêm và sắp xếp các bước. Mỗi dòng có nút cần bấm và thời gian chờ từ 0 đến 0,5 giây tính từ bước trước. Bước thêm mới mặc định chờ 0,5 giây. Khi mở cấu hình cũ, mọi độ trễ dài hơn được đưa về 0,5 giây.
 4. App chỉ có một trang. Dải trạng thái ở trên hiện Armed/Paused, tiến độ lần chạy gần nhất của từng combo (xanh lá là đủ, đỏ là bị hủy) và nút đổi phím bật/tạm dừng. Cột trái chọn game, file game và khung Before you play. Ở giữa là hai ô cố định Combo 1 và Combo 2 cho mỗi game, lưu như bộ cài sẵn; ô trống là không dùng. Mọi thay đổi hợp lệ tự lưu ngay. Nút bắt đầu luôn tới game rồi app mới chạy các bước, ví dụ R uống bình máu rồi app bấm D. Riêng phím Arm/pause bị giữ lại khi đường nghe phím chung của Windows hoạt động.
 5. Thu nhỏ đưa app xuống khay hệ thống: cửa sổ ẩn khỏi thanh tác vụ, icon xanh khi Armed và vàng khi Paused. Bấm icon để mở lại, menu chuột phải có Open, Pause và Quit. Nút X thoát hẳn để không vô tình để app chạy ngầm. Mở file EXE lần nữa sẽ gọi lại cửa sổ đang chạy.

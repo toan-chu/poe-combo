@@ -22,7 +22,7 @@ impl Default for Settings {
         Self {
             setup_complete: false,
             active_game: Game::Poe2,
-            toggle: Button::F9,
+            toggle: Button::BACKTICK,
             poe2_path: None,
             poe1_path: None,
             combos: vec![Combo {
@@ -118,9 +118,10 @@ impl Settings {
         for step in loaded.combos.iter_mut().flat_map(|combo| &mut combo.steps) {
             step.delay_ms = step.delay_ms.min(MAX_DELAY_MS);
         }
-        // Older builds allowed left click here, which swallows ordinary clicks in the game.
-        if loaded.toggle == Button::Mouse(1) {
-            loaded.toggle = Button::F9;
+        // Older builds allowed left click here, which swallows ordinary clicks in the game,
+        // and defaulted to F9 before ` became the default.
+        if matches!(loaded.toggle, Button::Mouse(1) | Button::F9) {
+            loaded.toggle = Button::BACKTICK;
         }
         // Older builds kept any number of combos per game; the page has two slots.
         for game in [Game::Poe2, Game::Poe1] {
@@ -178,13 +179,19 @@ mod tests {
     }
 
     #[test]
-    fn a_saved_left_click_arm_button_returns_to_f9() {
+    fn a_saved_left_click_or_f9_arm_button_becomes_backtick() {
         let saved = Settings {
             toggle: Button::Mouse(1),
             ..Settings::default()
         };
         let loaded = Settings::from_saved(&serde_json::to_vec(&saved).unwrap()).unwrap();
-        assert_eq!(loaded.toggle, Button::F9);
+        assert_eq!(loaded.toggle, Button::BACKTICK);
+        let saved = Settings {
+            toggle: Button::F9,
+            ..Settings::default()
+        };
+        let loaded = Settings::from_saved(&serde_json::to_vec(&saved).unwrap()).unwrap();
+        assert_eq!(loaded.toggle, Button::BACKTICK);
     }
 
     #[test]
