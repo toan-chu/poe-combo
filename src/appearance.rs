@@ -11,6 +11,7 @@ pub const LINE: Color32 = Color32::from_rgb(63, 73, 84);
 pub const GOLD: Color32 = Color32::from_rgb(231, 197, 143);
 pub const MUTED: Color32 = Color32::from_rgb(176, 188, 201);
 pub const TEXT: Color32 = Color32::from_rgb(241, 238, 229);
+const BANNER_PNG: &[u8] = include_bytes!("../docs/media/banner.png");
 
 pub struct Artwork {
     record: Option<TextureHandle>,
@@ -18,7 +19,7 @@ pub struct Artwork {
 }
 
 impl Artwork {
-    pub fn load(ctx: &egui::Context) -> Self {
+    pub fn configure(ctx: &egui::Context) {
         ctx.set_theme(egui::ThemePreference::Dark);
         let mut visuals = egui::Visuals::dark();
         visuals.override_text_color = Some(TEXT);
@@ -46,11 +47,17 @@ impl Artwork {
                 .insert(egui::TextStyle::Button, egui::FontId::proportional(14.0));
         });
         configure_fonts(ctx);
+    }
+
+    pub fn load(ctx: &egui::Context) -> Self {
         let record = texture(ctx, "record.png")
             .or_else(|| texture(ctx, "landing.png"))
             .or_else(|| {
-                let bytes = include_bytes!("../docs/media/banner.png");
-                texture_from_image(ctx, "original banner", image::load_from_memory(bytes).ok()?)
+                texture_from_image(
+                    ctx,
+                    "original banner",
+                    image::load_from_memory(BANNER_PNG).ok()?,
+                )
             });
         let settings = texture(ctx, "setting.png").or_else(|| record.clone());
         Self { record, settings }
@@ -224,6 +231,15 @@ fn texture_from_image(
     name: &str,
     decoded: image::DynamicImage,
 ) -> Option<TextureHandle> {
+    let max_side = u32::try_from(ctx.input(|input| input.max_texture_side)).unwrap_or(u32::MAX);
+    if max_side == 0 {
+        return None;
+    }
+    let decoded = if decoded.width() > max_side || decoded.height() > max_side {
+        decoded.resize(max_side, max_side, image::imageops::FilterType::Triangle)
+    } else {
+        decoded
+    };
     let decoded = decoded.into_rgba8();
     let pixels = egui::ColorImage::from_rgba_unmultiplied(
         [decoded.width() as usize, decoded.height() as usize],
@@ -247,4 +263,28 @@ fn paint_image(
     let origin = pos2((1.0 - width) * 0.5, (1.0 - height) * anchor);
     let uv = Rect::from_min_size(origin, egui::vec2(width, height));
     painter.image(image.id(), rect, uv, Color32::from_white_alpha(alpha));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fallback_banner_respects_the_texture_limit() {
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                max_texture_side: Some(2048),
+                ..Default::default()
+            },
+            |_| {
+                let decoded = image::load_from_memory(BANNER_PNG).unwrap();
+                let texture = texture_from_image(&ctx, "fallback banner test", decoded).unwrap();
+                let [width, height] = texture.resolution();
+                assert_eq!(width, 2048);
+                assert!(width.abs_diff(height * 3) <= 2);
+            },
+        );
+        output.textures_delta.clear();
+    }
 }

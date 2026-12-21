@@ -96,7 +96,7 @@ pub struct App {
     draft: Draft,
     shared: Shared,
     worker: Option<InputWorker>,
-    artwork: Artwork,
+    artwork: Option<Artwork>,
     message: String,
     txt: Option<Txt>,
     icon_source: Option<PathBuf>,
@@ -121,6 +121,7 @@ impl Page {
 
 impl App {
     pub fn new(ctx: &egui::Context) -> Self {
+        Artwork::configure(ctx);
         let (settings, mut message) = match Settings::load() {
             Ok(settings) => (settings, String::new()),
             Err(error) => (
@@ -146,7 +147,7 @@ impl App {
             draft,
             shared,
             worker,
-            artwork: Artwork::load(ctx),
+            artwork: None,
             message,
             txt: None,
             icon_source: None,
@@ -681,9 +682,10 @@ impl App {
             .frame(egui::Frame::new().fill(BACKGROUND))
             .show(ui, |ui| {
                 let editing = self.page == Page::Settings;
-                self.artwork.banner(ui, editing);
+                let artwork = self.artwork.get_or_insert_with(|| Artwork::load(ui.ctx()));
+                artwork.banner(ui, editing);
                 if editing {
-                    self.artwork.settings_background(ui);
+                    artwork.settings_background(ui);
                 }
                 egui::Frame::new().inner_margin(20).show(ui, |ui| {
                     if !editing {
@@ -778,6 +780,7 @@ mod tests {
     use super::*;
 
     fn test_app(ctx: &egui::Context, setup_complete: bool) -> App {
+        Artwork::configure(ctx);
         let settings = Settings {
             setup_complete,
             ..Settings::default()
@@ -790,7 +793,7 @@ mod tests {
             settings,
             game,
             worker: None,
-            artwork: Artwork::load(ctx),
+            artwork: None,
             message: String::new(),
             txt: None,
             icon_source: None,

@@ -2,7 +2,7 @@
 
 ![Điện đá dưới trăng với ba phù văn tượng trưng cho các bước của combo](docs/media/banner.png)
 
-![MIT](https://img.shields.io/badge/license-MIT-gold) ![Rust](https://img.shields.io/badge/Rust-2024-d4763d) ![Windows](https://img.shields.io/badge/platform-Windows%2011%20x64-4274af) ![11 phép thử đạt](https://img.shields.io/badge/tests-11%20passed-44745d)
+![MIT](https://img.shields.io/badge/license-MIT-gold) ![Rust](https://img.shields.io/badge/Rust-2024-d4763d) ![Windows](https://img.shields.io/badge/platform-Windows%2011%20x64-4274af) ![12 phép thử đạt](https://img.shields.io/badge/tests-12%20passed-44745d)
 
 > **Cài combo nút chuột và phím cho lối chơi một tay trong Path of Exile 1 và 2.**
 > Bấm nút đã gán → chờ theo từng bước → gửi các thao tác vào cửa sổ game hoặc cửa sổ thử TXT.
