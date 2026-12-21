@@ -48,16 +48,9 @@ impl Txt {
                 }
             }
             egui::CentralPanel::default().show(ui, |ui| {
-                let (status, counts) = {
+                let (status, runs) = {
                     let control = shared.lock().expect("controls");
-                    (
-                        control.session.status,
-                        control
-                            .session
-                            .progress
-                            .as_ref()
-                            .map(|p| (p.sent, p.steps.len())),
-                    )
+                    (control.session.status, control.session.progress.clone())
                 };
                 ui.heading("TXT test");
                 ui.label(format!(
@@ -132,13 +125,14 @@ impl Txt {
                     }
                     ui.label(RichText::new(status.label()).color(crate::appearance::GOLD));
                 });
-                if let Some((sent, total)) = counts {
-                    ui.add(
-                        egui::ProgressBar::new(sent as f32 / total as f32)
-                            .fill(crate::appearance::GOLD)
-                            .text(format!("{sent} / {total} sent")),
-                    );
-                }
+                ui.horizontal(|ui| {
+                    for (slot, run) in runs.iter().enumerate() {
+                        if let Some(run) = run {
+                            ui.label(format!("Combo {}", slot + 1));
+                            ui.add(crate::appearance::progress_bar(run));
+                        }
+                    }
+                });
                 if let Some(name) = self.file.as_deref().and_then(|path| path.file_name()) {
                     ui.label(name.to_string_lossy());
                 }

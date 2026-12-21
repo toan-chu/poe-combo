@@ -11,9 +11,9 @@ App Windows cho người chơi cần điều khiển bằng một tay hoặc b�
 1. Lần đầu mở Settings để chọn Path of Exile 2 hoặc Path of Exile 1 và cấu hình combo. Mỗi game có thể lưu nhiều combo với các nút kích hoạt riêng.
 2. Mở cửa sổ ghi nút rồi bấm phím, nút hông hoặc cuộn. Chuột trái, phải và giữa dùng nút chọn riêng trong cửa sổ. Phím bật/tạm dừng có lựa chọn **Use F9**.
 3. Thêm và sắp xếp các bước. Mỗi dòng có nút cần bấm và thời gian chờ từ 0 đến 0,5 giây tính từ bước trước. Bước thêm mới mặc định chờ 0,5 giây. Khi mở cấu hình cũ, mọi độ trễ dài hơn được đưa về 0,5 giây.
-4. App chỉ có một trang. Dải trạng thái ở trên hiện Armed/Paused, combo vừa chạy với số bước đã gửi và nút đổi phím bật/tạm dừng. Bên dưới là danh sách combo và trình chỉnh sửa. **Save combo** lưu tại chỗ. Có thể thử bản nháp trong cửa sổ TXT trước khi lưu. Gộp trang vì người chơi cần liếc trạng thái nhanh hơn là chuyển màn hình.
+4. App chỉ có một trang. Dải trạng thái ở trên hiện Armed/Paused, tiến độ lần chạy gần nhất của từng combo (xanh lá là đủ, đỏ là bị hủy) và nút đổi phím bật/tạm dừng. Cột trái chọn game, file game và khung Before you play. Ở giữa là hai ô cố định Combo 1 và Combo 2 cho mỗi game, lưu như bộ cài sẵn; ô trống là không dùng. Mọi thay đổi hợp lệ tự lưu ngay. Nút bắt đầu luôn bị app giữ lại, chỉ dùng để chạy các bước.
 5. Thu nhỏ đưa app xuống khay hệ thống: cửa sổ ẩn khỏi thanh tác vụ, icon xanh khi Armed và vàng khi Paused. Bấm icon để mở lại, menu chuột phải có Open, Pause và Quit. Nút X thoát hẳn để không vô tình để app chạy ngầm. Mở file EXE lần nữa sẽ gọi lại cửa sổ đang chạy.
-6. Mỗi lần bấm chạy tối đa một chuỗi. Trong lúc chuỗi đang chạy, app bỏ qua các lần bấm kích hoạt tiếp theo. Dừng chuỗi sẽ bỏ các bước đang đợi.
+6. Hai combo chạy song song, mỗi combo một hàng chờ riêng; phím của chúng xen kẽ theo thời điểm đến hạn, giống người chơi tự bấm. Bấm lại nút của một combo đang chạy thì bị bỏ qua. Enter, đổi cửa sổ hoặc tạm dừng hủy các bước đang chờ của cả hai.
 
 **Chuột nhiều nút.** App nhận trực tiếp chuột trái, phải, giữa, Mouse 4/5, cuộn và các phím Windows nhận được. Với chuột nhiều nút, người dùng có thể đặt từng nút có thể lập trình thành một phím riêng trong phần mềm hãng, chẳng hạn F13–F24 nếu thiết bị cho phép, hoặc phím bàn phím còn trống. Phần ghi nhận sẽ hiện phím thực tế mà Windows nhận. Với nút giữ chức năng nội bộ của chuột như đổi DPI và không phát sự kiện đầu vào, cần đổi chức năng nút ở phần mềm hãng trước.
 
@@ -46,7 +46,7 @@ App Windows cho người chơi cần điều khiển bằng một tay hoặc b�
 
 ## Giao diện và phát hành
 
-- Phong cách dark fantasy lấy cảm hứng từ PoE với nền sẫm và chữ tiêu đề có chân. Tiêu đề ưu tiên Fontin nếu người dùng đã tự cài từ nhà phát hành, dùng Georgia của Windows khi có sẵn. Một ảnh phủ cả cửa sổ, các khung nền tối bán trong suốt nằm trên. Thứ tự chọn ảnh: ảnh PNG người dùng chọn bằng **Background…**, rồi `record.png` (ảnh pháp sư) trong Theme hoặc docs ở bản chạy cục bộ, cuối cùng là banner nguyên bản đóng gói sẵn. Ảnh game không nằm trong gói phát hành.
+- Phong cách dark fantasy lấy cảm hứng từ PoE với nền sẫm và chữ tiêu đề có chân. Tiêu đề ưu tiên Fontin nếu người dùng đã tự cài từ nhà phát hành, dùng Georgia của Windows khi có sẵn. Một ảnh phủ cả cửa sổ, các khung nền tối bán trong suốt nằm trên. Ảnh nền là ảnh pháp sư Path of Exile 2 (`docs/media/background.png`) được nhúng vào EXE theo quyết định của chủ repo; ảnh thuộc Grinding Gear Games, không thuộc giấy phép MIT.
 - Mã nguồn dùng MIT, README có hướng dẫn dùng chuột nhiều nút, chat, cách thử tệp TXT, cách dựng app và điều khoản PoE liên quan. Giữ giấy phép riêng của phông và hình bên thứ ba. Chuẩn bị kho Git cục bộ và cấu trúc GitHub để người dùng tự đưa lên từ máy của mình.
 - Giới hạn kiểm tra hiện tại là Windows và TXT. Khả năng nhận thao tác của từng bản PoE chưa được chạy xác minh. Công cụ chạy bên ngoài game, dùng API nhập liệu và thông tin cửa sổ của Windows.
 

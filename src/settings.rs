@@ -1,4 +1,4 @@
-use crate::combo::{Button, Combo, Game, MAX_DELAY_MS, Step};
+use crate::combo::{Button, Combo, Game, MAX_DELAY_MS, SLOTS, Step};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
@@ -15,9 +15,6 @@ pub struct Settings {
     pub poe2_path: Option<PathBuf>,
     pub poe1_path: Option<PathBuf>,
     pub combos: Vec<Combo>,
-    /// A PNG chosen by the user for the window background.
-    #[serde(default)]
-    pub background: Option<PathBuf>,
 }
 
 impl Default for Settings {
@@ -29,10 +26,9 @@ impl Default for Settings {
             poe2_path: None,
             poe1_path: None,
             combos: vec![Combo {
-                name: "Sample combo".into(),
+                name: "Combo 1".into(),
                 game: Game::Poe2,
                 trigger: Button::Mouse(4),
-                keep_original: false,
                 steps: vec![
                     Step {
                         button: Button::Key(b'Q' as u16),
@@ -44,7 +40,6 @@ impl Default for Settings {
                     },
                 ],
             }],
-            background: None,
         }
     }
 }
@@ -62,6 +57,24 @@ impl Settings {
             Game::Poe2 => self.poe2_path = Some(path),
             Game::Poe1 => self.poe1_path = Some(path),
         }
+    }
+
+    /// The saved Combo 1 and Combo 2 of a game, in order.
+    pub fn slots(&self, game: Game) -> [Option<&Combo>; SLOTS] {
+        let mut slots = [None; SLOTS];
+        for (slot, combo) in slots
+            .iter_mut()
+            .zip(self.combos.iter().filter(|combo| combo.game == game))
+        {
+            *slot = Some(combo);
+        }
+        slots
+    }
+
+    /// Replaces a game's combos with the given slots, keeping other games as they are.
+    pub fn set_slots(&mut self, game: Game, slots: [Option<Combo>; SLOTS]) {
+        self.combos.retain(|combo| combo.game != game);
+        self.combos.extend(slots.into_iter().flatten());
     }
 
     pub fn validate(&self) -> bool {
@@ -86,6 +99,15 @@ impl Settings {
         let mut loaded: Self = serde_json::from_slice(bytes)?;
         for step in loaded.combos.iter_mut().flat_map(|combo| &mut combo.steps) {
             step.delay_ms = step.delay_ms.min(MAX_DELAY_MS);
+        }
+        // Older builds allowed left click here, which swallows ordinary clicks in the game.
+        if loaded.toggle == Button::Mouse(1) {
+            loaded.toggle = Button::F9;
+        }
+        // Older builds kept any number of combos per game; the page has two slots.
+        for game in [Game::Poe2, Game::Poe1] {
+            let kept = loaded.slots(game).map(|slot| slot.cloned());
+            loaded.set_slots(game, kept);
         }
         if loaded.validate() {
             Ok(loaded)
@@ -135,6 +157,35 @@ mod tests {
         assert!(settings.validate());
         settings.toggle = settings.combos[1].trigger;
         assert!(!settings.validate());
+    }
+
+    #[test]
+    fn a_saved_left_click_arm_button_returns_to_f9() {
+        let saved = Settings {
+            toggle: Button::Mouse(1),
+            ..Settings::default()
+        };
+        let loaded = Settings::from_saved(&serde_json::to_vec(&saved).unwrap()).unwrap();
+        assert_eq!(loaded.toggle, Button::F9);
+    }
+
+    #[test]
+    fn each_game_keeps_its_first_two_combos() {
+        let mut saved = Settings::default();
+        let mut extra = saved.combos[0].clone();
+        for key in *b"AB" {
+            extra.trigger = Button::Key(u16::from(key));
+            saved.combos.push(extra.clone());
+        }
+        let mut other = extra.clone();
+        other.game = Game::Poe1;
+        saved.combos.push(other);
+        let loaded = Settings::from_saved(&serde_json::to_vec(&saved).unwrap()).unwrap();
+        let [first, second] = loaded.slots(Game::Poe2);
+        assert_eq!(first.unwrap().trigger, Button::Mouse(4));
+        assert_eq!(second.unwrap().trigger, Button::Key(u16::from(b'A')));
+        assert_eq!(loaded.combos.len(), 3);
+        assert!(loaded.slots(Game::Poe1)[0].is_some());
     }
 
     #[test]

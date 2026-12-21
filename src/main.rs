@@ -22,8 +22,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         viewport: egui::ViewportBuilder::default()
             .with_title(EDITOR_TITLE)
             .with_icon(icon::fallback())
-            .with_inner_size([1040.0, 710.0])
-            .with_min_inner_size([800.0, 585.0]),
+            .with_inner_size([1040.0, 700.0])
+            .with_min_inner_size([920.0, 600.0]),
         ..Default::default()
     };
     eframe::run_native(

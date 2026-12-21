@@ -2,7 +2,7 @@ use eframe::egui::{
     self, Color32, FontData, FontDefinitions, FontFamily, Rect, Stroke, TextureHandle, pos2,
 };
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 pub const BACKGROUND: Color32 = Color32::from_rgb(11, 16, 23);
@@ -11,12 +11,17 @@ pub const LINE: Color32 = Color32::from_rgb(63, 73, 84);
 pub const GOLD: Color32 = Color32::from_rgb(231, 197, 143);
 pub const MUTED: Color32 = Color32::from_rgb(176, 188, 201);
 pub const TEXT: Color32 = Color32::from_rgb(241, 238, 229);
+/// Worked: armed, sent, ready.
+pub const GREEN: Color32 = Color32::from_rgb(74, 160, 92);
+/// Missed or not working: cancelled, missing, refused.
+pub const RED: Color32 = Color32::from_rgb(196, 72, 64);
 pub const COPYRIGHT: &str = "© 2026 Toan Chu · MIT License";
-const BANNER_PNG: &[u8] = include_bytes!("../docs/media/banner.png");
+/// Path of Exile 2 key art by Grinding Gear Games, bundled at the owner's request.
+const BACKGROUND_PNG: &[u8] = include_bytes!("../docs/media/background.png");
 
 pub const BANNER_HEIGHT: f32 = 104.0;
 
-/// One picture fills the window: a chosen PNG, the local Theme art, or the bundled banner.
+/// One bundled picture fills the window.
 pub struct Artwork {
     art: Option<TextureHandle>,
 }
@@ -52,29 +57,11 @@ impl Artwork {
         configure_fonts(ctx);
     }
 
-    /// Returns the artwork and, when a chosen picture could not be used, the reason.
-    pub fn load(ctx: &egui::Context, chosen: Option<&Path>) -> (Self, Option<String>) {
-        let mut problem = None;
-        if let Some(path) = chosen {
-            match image::open(path) {
-                Ok(decoded) => {
-                    if let Some(art) = texture_from_image(ctx, "chosen background", decoded) {
-                        return (Self { art: Some(art) }, None);
-                    }
-                }
-                Err(error) => {
-                    problem = Some(format!("Could not open the background picture: {error}"));
-                }
-            }
-        }
-        let art = texture(ctx, "record.png").or_else(|| {
-            texture_from_image(
-                ctx,
-                "original banner",
-                image::load_from_memory(BANNER_PNG).ok()?,
-            )
-        });
-        (Self { art }, problem)
+    pub fn load(ctx: &egui::Context) -> Self {
+        let art = image::load_from_memory(BACKGROUND_PNG)
+            .ok()
+            .and_then(|decoded| texture_from_image(ctx, "background", decoded));
+        Self { art }
     }
 
     /// Paints the picture behind the whole page and darkens the part below the banner.
@@ -149,14 +136,33 @@ pub fn primary(label: &str) -> egui::Button<'_> {
     .min_size(egui::vec2(126.0, 36.0))
 }
 
+/// Green when every step was sent, red when the rest was cancelled, gold while running.
+pub fn progress_bar(run: &crate::combo::Progress) -> egui::ProgressBar {
+    let total = run.steps.len().max(1);
+    let fill = if run.canceled && !run.finished() {
+        RED
+    } else if run.finished() {
+        GREEN
+    } else {
+        GOLD.gamma_multiply(0.7)
+    };
+    egui::ProgressBar::new(run.sent as f32 / total as f32)
+        .desired_width(110.0)
+        .fill(fill)
+        .text(
+            egui::RichText::new(format!("{} / {total}", run.sent))
+                .color(Color32::WHITE)
+                .strong(),
+        )
+}
 pub fn status_color(status: crate::combo::Status) -> Color32 {
     if matches!(
         status,
         crate::combo::Status::Ready | crate::combo::Status::Running
     ) {
-        Color32::from_rgb(169, 216, 175)
+        GREEN
     } else {
-        GOLD
+        RED
     }
 }
 
@@ -226,18 +232,6 @@ fn title_font() -> Option<Vec<u8>> {
     fs::read(system.join("georgia.ttf")).ok()
 }
 
-fn texture(ctx: &egui::Context, name: &str) -> Option<TextureHandle> {
-    let executable = std::env::current_exe().ok()?;
-    let beside_executable = executable.parent()?.join("Theme").join(name);
-    let in_workspace = Path::new("docs").join(name);
-    let path = if beside_executable.is_file() {
-        beside_executable
-    } else {
-        in_workspace
-    };
-    texture_from_image(ctx, name, image::open(path).ok()?)
-}
-
 fn texture_from_image(
     ctx: &egui::Context,
     name: &str,
@@ -282,7 +276,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fallback_banner_respects_the_texture_limit() {
+    fn the_bundled_background_loads() {
+        let decoded = image::load_from_memory(BACKGROUND_PNG).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (1920, 1080));
+    }
+
+    #[test]
+    fn large_pictures_respect_the_texture_limit() {
         let ctx = egui::Context::default();
         let mut output = ctx.run_ui(
             egui::RawInput {
@@ -290,8 +290,8 @@ mod tests {
                 ..Default::default()
             },
             |_| {
-                let decoded = image::load_from_memory(BANNER_PNG).unwrap();
-                let texture = texture_from_image(&ctx, "fallback banner test", decoded).unwrap();
+                let decoded = image::DynamicImage::new_rgb8(4096, 1365);
+                let texture = texture_from_image(&ctx, "large picture test", decoded).unwrap();
                 let [width, height] = texture.resolution();
                 assert_eq!(width, 2048);
                 assert!(width.abs_diff(height * 3) <= 2);

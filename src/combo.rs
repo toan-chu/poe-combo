@@ -75,13 +75,14 @@ pub struct Step {
 
 pub const MAX_DELAY_MS: u32 = 500;
 pub const MAX_STEPS: usize = 32;
+/// Each game keeps two combos, shown side by side and able to run at the same time.
+pub const SLOTS: usize = 2;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Combo {
     pub name: String,
     pub game: Game,
     pub trigger: Button,
-    pub keep_original: bool,
     pub steps: Vec<Step>,
 }
 
@@ -129,18 +130,24 @@ impl Status {
 
 #[derive(Clone)]
 pub struct Progress {
-    pub name: String,
     pub game: Game,
     pub steps: Vec<Step>,
     pub sent: usize,
     pub canceled: bool,
 }
 
+impl Progress {
+    pub fn finished(&self) -> bool {
+        self.sent >= self.steps.len()
+    }
+}
+
 #[derive(Default)]
 pub struct Session {
     target: Option<WindowId>,
-    due: Option<Instant>,
-    pub progress: Option<Progress>,
+    due: [Option<Instant>; SLOTS],
+    /// The latest run of each slot, kept after it ends so the page can show it.
+    pub progress: [Option<Progress>; SLOTS],
     generation: u32,
     pub status: Status,
 }
@@ -158,22 +165,39 @@ impl Session {
         self.generation
     }
 
+    fn running(&self) -> bool {
+        self.due.iter().any(Option::is_some)
+    }
+
+    fn settle(&mut self) {
+        if self.armed() {
+            self.status = if self.running() {
+                Status::Running
+            } else {
+                Status::Ready
+            };
+        }
+    }
+
     pub fn arm(&mut self, window: WindowId) {
         if window.handle != 0 && window.pid != 0 {
             self.generation = self.generation.wrapping_add(1);
-            self.due = None;
+            self.due = [None; SLOTS];
             self.target = Some(window);
             self.status = Status::Ready;
         }
     }
 
+    /// Stops arming and cancels every waiting step in both slots.
     pub fn pause(&mut self, reason: Status) {
         self.generation = self.generation.wrapping_add(1);
         self.target = None;
-        if self.due.take().is_some()
-            && let Some(progress) = self.progress.as_mut()
-        {
-            progress.canceled = true;
+        for (due, progress) in self.due.iter_mut().zip(&mut self.progress) {
+            if due.take().is_some()
+                && let Some(progress) = progress.as_mut()
+            {
+                progress.canceled = true;
+            }
         }
         self.status = reason;
     }
@@ -184,48 +208,50 @@ impl Session {
         }
     }
 
-    pub fn trigger(&mut self, combo: &Combo, now: Instant) {
-        if !self.armed() || self.due.is_some() {
+    /// Starts a slot's combo unless that slot is still running.
+    pub fn trigger(&mut self, slot: usize, combo: &Combo, now: Instant) {
+        if !self.armed() || slot >= SLOTS || self.due[slot].is_some() {
             return;
         }
         if let Some(first) = combo.steps.first() {
-            self.due = Some(due_at(now, first));
-            self.progress = Some(Progress {
-                name: combo.name.clone(),
+            self.due[slot] = Some(due_at(now, first));
+            self.progress[slot] = Some(Progress {
                 game: combo.game,
                 steps: combo.steps.clone(),
                 sent: 0,
                 canceled: false,
             });
-            self.status = Status::Running;
+            self.settle();
         }
     }
 
-    pub fn next(&mut self, foreground: WindowId, now: Instant) -> Option<Button> {
+    /// The next due step of any slot, earliest first.
+    pub fn next(&mut self, foreground: WindowId, now: Instant) -> Option<(usize, Button)> {
         if self.armed() && !self.in_target(foreground) {
             self.pause(Status::WindowChanged);
         }
-        if now < self.due? {
-            return None;
-        }
-        let progress = self.progress.as_ref()?;
-        progress.steps.get(progress.sent).map(|step| step.button)
+        let slot = (0..SLOTS)
+            .filter(|slot| self.due[*slot].is_some_and(|due| due <= now))
+            .min_by_key(|slot| self.due[*slot])?;
+        let progress = self.progress[slot].as_ref()?;
+        progress
+            .steps
+            .get(progress.sent)
+            .map(|step| (slot, step.button))
     }
 
-    pub fn record_sent(&mut self, now: Instant) {
-        if self.due.is_none() {
+    pub fn record_sent(&mut self, slot: usize, now: Instant) {
+        if self.due.get(slot).is_none_or(Option::is_none) {
             return;
         }
-        if let Some(progress) = self.progress.as_mut() {
+        if let Some(progress) = self.progress[slot].as_mut() {
             progress.sent += 1;
-            self.due = progress
+            self.due[slot] = progress
                 .steps
                 .get(progress.sent)
                 .map(|step| due_at(now, step));
         }
-        if self.due.is_none() {
-            self.status = Status::Ready;
-        }
+        self.settle();
     }
 }
 
@@ -247,7 +273,6 @@ mod tests {
             name: "Sample".into(),
             game: Game::Poe2,
             trigger: Button::Mouse(4),
-            keep_original: false,
             steps: vec![
                 Step {
                     button: Q,
@@ -262,9 +287,9 @@ mod tests {
     }
 
     fn send_first(session: &mut Session, now: Instant) {
-        session.trigger(&example(), now);
-        assert_eq!(session.next(TXT, now), Some(Q));
-        session.record_sent(now);
+        session.trigger(0, &example(), now);
+        assert_eq!(session.next(TXT, now), Some((0, Q)));
+        session.record_sent(0, now);
     }
 
     #[test]
@@ -273,12 +298,16 @@ mod tests {
         let mut session = Session::default();
         session.arm(TXT);
         send_first(&mut session, now);
-        session.trigger(&example(), now);
+        session.trigger(0, &example(), now);
         assert_eq!(session.next(TXT, now + Duration::from_millis(499)), None);
-        assert_eq!(session.next(TXT, now + Duration::from_millis(500)), Some(E));
-        session.record_sent(now + Duration::from_millis(500));
+        assert_eq!(
+            session.next(TXT, now + Duration::from_millis(500)),
+            Some((0, E))
+        );
+        session.record_sent(0, now + Duration::from_millis(500));
         assert_eq!(session.next(TXT, now + Duration::from_secs(1)), None);
-        assert_eq!(session.progress.as_ref().unwrap().sent, 2);
+        assert!(session.progress[0].as_ref().unwrap().finished());
+        assert_eq!(session.status, Status::Ready);
     }
 
     #[test]
@@ -312,13 +341,50 @@ mod tests {
         session.arm(TXT);
         send_first(&mut session, now);
         session.pause(Status::Chat);
-        let progress = session.progress.as_ref().unwrap();
+        let progress = session.progress[0].as_ref().unwrap();
         assert_eq!(progress.sent, 1);
         assert!(progress.canceled);
-        session.trigger(&example(), now);
+        session.trigger(0, &example(), now);
         assert_eq!(session.next(TXT, now + Duration::from_secs(1)), None);
         session.arm(TXT);
-        session.trigger(&example(), now);
-        assert_eq!(session.next(TXT, now), Some(Q));
+        session.trigger(0, &example(), now);
+        assert_eq!(session.next(TXT, now), Some((0, Q)));
+    }
+
+    #[test]
+    fn two_slots_run_side_by_side_and_enter_cancels_both() {
+        let now = Instant::now();
+        let mut session = Session::default();
+        session.arm(TXT);
+        let flask = Combo {
+            name: "Flask".into(),
+            game: Game::Poe2,
+            trigger: Button::Key(b'R' as u16),
+            steps: vec![
+                Step {
+                    button: Button::Key(b'D' as u16),
+                    delay_ms: 100,
+                },
+                Step {
+                    button: Button::Key(0x20),
+                    delay_ms: 300,
+                },
+            ],
+        };
+        session.trigger(0, &example(), now);
+        session.trigger(1, &flask, now);
+        assert_eq!(session.next(TXT, now), Some((0, Q)));
+        session.record_sent(0, now);
+        let soon = now + Duration::from_millis(100);
+        assert_eq!(session.next(TXT, soon), Some((1, Button::Key(b'D' as u16))));
+        session.record_sent(1, soon);
+        assert_eq!(session.status, Status::Running);
+        // A second press of a running slot is ignored; the other slot is unaffected.
+        session.trigger(1, &flask, soon);
+        assert_eq!(session.progress[1].as_ref().unwrap().sent, 1);
+        session.pause(Status::Chat);
+        assert!(session.progress[0].as_ref().unwrap().canceled);
+        assert!(session.progress[1].as_ref().unwrap().canceled);
+        assert_eq!(session.next(TXT, now + Duration::from_secs(2)), None);
     }
 }

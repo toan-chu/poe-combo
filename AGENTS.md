@@ -15,7 +15,7 @@
 - `docs/design.md` ghi phạm vi, kiến trúc, dữ liệu và các phép thử.
 - `docs/progress.md` ghi kết quả xác minh và phần còn chờ.
 - `docs/tasks/` giữ phiếu việc. Chuyển phiếu đã hoàn thành vào `docs/tasks/done/`.
-- `docs/shots/` giữ ảnh kiểm giao diện. Ảnh có hình bản quyền của game để trong tệp `local-*.png` và dùng cục bộ.
+- `docs/media/background.png` là ảnh nền duy nhất, được nhúng vào EXE theo quyết định của chủ repo. Ảnh thuộc Grinding Gear Games và không nằm trong giấy phép MIT.
 
 ## Đọc gì khi bắt đầu
 
@@ -29,7 +29,7 @@
 ## Git và pull request
 
 - GitHub Actions chạy kiểm định dạng, lint, phép thử và bản dựng trên Windows. Chủ repo duyệt việc đẩy nhánh, mở pull request và gộp.
-- Giữ ảnh người dùng cung cấp, thiết lập cá nhân và bí mật ngoài kho Git. Mã nguồn theo MIT.
+- Giữ thiết lập cá nhân và bí mật ngoài kho Git. Không thêm ảnh khác ngoài ảnh nền ở trên. Mã nguồn theo MIT.
 
 ## Quy ước riêng của dự án
 

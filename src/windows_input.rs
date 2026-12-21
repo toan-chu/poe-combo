@@ -1,4 +1,4 @@
-use crate::combo::{Button, Combo, Game, Session, Status, WindowId};
+use crate::combo::{Button, Combo, Game, SLOTS, Session, Status, WindowId};
 use crate::settings::Settings;
 use eframe::egui;
 use std::cell::RefCell;
@@ -30,16 +30,19 @@ const OUTPUT_PREFIX: usize = 0x504F_4543_0000_0000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Capture {
-    Trigger,
+    /// The start button of Combo 1 or 2.
+    Trigger(usize),
     Toggle,
-    Step(usize),
+    /// Combo, then step.
+    Step(usize, usize),
 }
 
 pub type Shared = Arc<Mutex<Controls>>;
 
 pub struct TestScope {
     pub window: Option<WindowId>,
-    pub draft: Option<Combo>,
+    /// Unsaved combos from the editor; None tests the saved ones.
+    pub drafts: Option<[Option<Combo>; SLOTS]>,
 }
 
 pub struct Controls {
@@ -77,17 +80,7 @@ impl Controls {
             self.session.pause(Status::Paused);
             return in_target;
         }
-        if self
-            .test
-            .as_ref()
-            .and_then(|test| test.draft.as_ref())
-            .is_none()
-            && !self
-                .settings
-                .combos
-                .iter()
-                .any(|combo| combo.game == self.game)
-        {
+        if self.active_combos().iter().all(Option::is_none) {
             return false;
         }
 
@@ -105,6 +98,15 @@ impl Controls {
             return true;
         }
         false
+    }
+
+    /// The two combos that respond right now: the editor's drafts in a TXT test,
+    /// otherwise the saved combos of the current game.
+    fn active_combos(&self) -> [Option<Combo>; SLOTS] {
+        match self.test.as_ref().and_then(|test| test.drafts.as_ref()) {
+            Some(drafts) => drafts.clone(),
+            None => self.settings.slots(self.game).map(|slot| slot.cloned()),
+        }
     }
 
     fn consume(&mut self, button: Button, pulse: bool) -> bool {
@@ -149,23 +151,22 @@ impl Controls {
             let first = pulse || self.held.insert(button);
             return first && self.toggle() && self.consume(button, pulse);
         }
-        let combo = match self.test.as_ref().and_then(|test| test.draft.as_ref()) {
-            Some(draft) => (draft.trigger == button).then_some(draft),
-            None => self
-                .settings
-                .combos
-                .iter()
-                .find(|combo| combo.game == self.game && combo.trigger == button),
-        };
-        if let Some(combo) = combo
+        let started = self
+            .active_combos()
+            .into_iter()
+            .enumerate()
+            .find_map(|(slot, combo)| {
+                combo
+                    .filter(|combo| combo.trigger == button)
+                    .map(|c| (slot, c))
+            });
+        // The start button only starts the steps; the game never receives it.
+        if let Some((slot, combo)) = started
             && (pulse || self.held.insert(button))
             && self.session.in_target(active)
         {
-            let keep_original = combo.keep_original;
-            if self.session.status == Status::Ready {
-                self.session.trigger(combo, Instant::now());
-            }
-            return !keep_original && self.consume(button, pulse);
+            self.session.trigger(slot, &combo, Instant::now());
+            return self.consume(button, pulse);
         }
         false
     }
@@ -453,7 +454,7 @@ fn tick(data: &WorkerData) {
         return;
     };
     let before = state.session.status;
-    let button = state.session.next(foreground(), Instant::now());
+    let next = state.session.next(foreground(), Instant::now());
     let generation = state.session.generation();
     let changed = state.session.status != before;
     let (armed, status) = (state.session.armed(), state.session.status);
@@ -462,7 +463,7 @@ fn tick(data: &WorkerData) {
     if changed {
         data.gui.request_repaint();
     }
-    if let Some(button) = button
+    if let Some((slot, button)) = next
         && can_deliver(generation)
     {
         let sent = send(button, generation);
@@ -470,7 +471,7 @@ fn tick(data: &WorkerData) {
             && state.session.generation() == generation
         {
             if sent {
-                state.session.record_sent(Instant::now());
+                state.session.record_sent(slot, Instant::now());
             } else {
                 state.session.pause(Status::SendFailed);
             }
@@ -546,6 +547,128 @@ fn note_focus_change(window: usize) {
     });
 }
 
+/// Input methods such as UniKey resend letters as VK_PACKET with the character in
+/// `scanCode`. Map those back to the key that types the character.
+fn hook_key(vk: u32, scan: u32) -> Button {
+    if vk == u32::from(VK_PACKET)
+        && let Ok(unit) = u16::try_from(scan)
+    {
+        // VkKeyScanW only reads the active keyboard layout.
+        let mapped = unsafe { VkKeyScanW(unit) };
+        if mapped != -1 {
+            return Button::Key((mapped as u16) & 0xFF);
+        }
+    }
+    Button::Key(vk as u16)
+}
+
+/// A single typed character as the key that types it on the active layout.
+pub fn key_for_text(text: &str) -> Option<Button> {
+    let mut units = text.encode_utf16();
+    let (Some(unit), None) = (units.next(), units.next()) else {
+        return None;
+    };
+    // VkKeyScanW only reads the active keyboard layout.
+    let mapped = unsafe { VkKeyScanW(unit) };
+    (mapped != -1).then_some(Button::Key((mapped as u16) & 0xFF))
+}
+
+/// The Windows key code for a key press the app window received itself.
+pub fn key_for_egui(key: egui::Key) -> Option<Button> {
+    use egui::Key as K;
+    let letters = [
+        K::A,
+        K::B,
+        K::C,
+        K::D,
+        K::E,
+        K::F,
+        K::G,
+        K::H,
+        K::I,
+        K::J,
+        K::K,
+        K::L,
+        K::M,
+        K::N,
+        K::O,
+        K::P,
+        K::Q,
+        K::R,
+        K::S,
+        K::T,
+        K::U,
+        K::V,
+        K::W,
+        K::X,
+        K::Y,
+        K::Z,
+    ];
+    let digits = [
+        K::Num0,
+        K::Num1,
+        K::Num2,
+        K::Num3,
+        K::Num4,
+        K::Num5,
+        K::Num6,
+        K::Num7,
+        K::Num8,
+        K::Num9,
+    ];
+    let functions = [
+        K::F1,
+        K::F2,
+        K::F3,
+        K::F4,
+        K::F5,
+        K::F6,
+        K::F7,
+        K::F8,
+        K::F9,
+        K::F10,
+        K::F11,
+        K::F12,
+        K::F13,
+        K::F14,
+        K::F15,
+        K::F16,
+        K::F17,
+        K::F18,
+        K::F19,
+        K::F20,
+        K::F21,
+        K::F22,
+        K::F23,
+        K::F24,
+    ];
+    let code = if let Some(index) = letters.iter().position(|k| *k == key) {
+        0x41 + index as u16
+    } else if let Some(index) = digits.iter().position(|k| *k == key) {
+        0x30 + index as u16
+    } else if let Some(index) = functions.iter().position(|k| *k == key) {
+        0x70 + index as u16
+    } else {
+        match key {
+            K::Space => 0x20,
+            K::Tab => 0x09,
+            K::Backspace => 0x08,
+            K::ArrowLeft => 0x25,
+            K::ArrowUp => 0x26,
+            K::ArrowRight => 0x27,
+            K::ArrowDown => 0x28,
+            K::Insert => 0x2D,
+            K::Delete => 0x2E,
+            K::Home => 0x24,
+            K::End => 0x23,
+            K::PageUp => 0x21,
+            K::PageDown => 0x22,
+            _ => return None,
+        }
+    };
+    Some(Button::Key(code))
+}
+
 unsafe extern "system" fn keyboard_hook(code: i32, message: WPARAM, data: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 {
         // Windows supplies this struct for HC_ACTION.
@@ -560,7 +683,7 @@ unsafe extern "system" fn keyboard_hook(code: i32, message: WPARAM, data: LPARAM
             }
             false
         } else {
-            dispatch(Button::Key(input.vkCode as u16), down, false)
+            dispatch(hook_key(input.vkCode, input.scanCode), down, false)
         } {
             return 1;
         }
@@ -730,8 +853,8 @@ mod tests {
     fn editor_clicks_leave_capture_open_for_f9_and_t() {
         for (target, key) in [
             (Capture::Toggle, Button::F9),
-            (Capture::Step(0), Button::Key(b'T' as u16)),
-            (Capture::Trigger, Button::Mouse(4)),
+            (Capture::Step(0, 0), Button::Key(b'T' as u16)),
+            (Capture::Trigger(0), Button::Mouse(4)),
         ] {
             let mut controls = Controls::new(Settings::default());
             if target == Capture::Toggle {
@@ -753,11 +876,27 @@ mod tests {
     }
 
     #[test]
+    fn letters_typed_through_a_vietnamese_input_method_record_as_their_key() {
+        // UniKey and similar tools resend letters as VK_PACKET carrying the character.
+        let q = hook_key(u32::from(VK_PACKET), u32::from(b'q'));
+        assert_eq!(q, Button::Key(b'Q' as u16));
+        let mut controls = Controls::new(Settings::default());
+        controls.capture = Some((Capture::Step(0, 0), TEST_WINDOW));
+        assert!(controls.handle(q, true, false, TEST_WINDOW));
+        assert_eq!(controls.picked, Some((Capture::Step(0, 0), q)));
+        assert_eq!(
+            hook_key(u32::from(VK_F2), 0x3C),
+            Button::Key(VK_F2),
+            "ordinary keys keep their code"
+        );
+    }
+
+    #[test]
     fn txt_trigger_is_scoped_to_the_exact_window_and_enter_cancels_the_rest() {
         let mut controls = Controls::new(Settings::default());
         controls.test = Some(TestScope {
             window: Some(TEST_WINDOW),
-            draft: None,
+            drafts: None,
         });
         controls.session.arm(TEST_WINDOW);
         let trigger = controls.settings.combos[0].trigger;
@@ -768,9 +907,9 @@ mod tests {
         let now = Instant::now();
         assert_eq!(
             controls.session.next(TEST_WINDOW, now),
-            Some(Button::Key(b'Q' as u16))
+            Some((0, Button::Key(b'Q' as u16)))
         );
-        controls.session.record_sent(now);
+        controls.session.record_sent(0, now);
         assert!(!controls.handle(Button::ENTER, true, false, TEST_WINDOW));
         assert_eq!(controls.session.status, Status::Chat);
         assert_eq!(
@@ -779,7 +918,7 @@ mod tests {
                 .next(TEST_WINDOW, now + std::time::Duration::from_secs(1)),
             None
         );
-        let progress = controls.session.progress.as_ref().unwrap();
+        let progress = controls.session.progress[0].as_ref().unwrap();
         assert_eq!(progress.sent, 1);
         assert!(progress.canceled);
     }
