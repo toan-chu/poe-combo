@@ -13,7 +13,7 @@
 
 Mở `poe-combo.exe`. Trang có hai ô **Combo 1** và **Combo 2**; Combo 1 mẫu chạy Q rồi E khi bấm **Mouse 4**. Chọn **Test with TXT**, bấm **F9** để bật rồi bấm **Mouse 4**. Ô thử sẽ hiện `q` rồi thêm `e` sau nửa giây. Nếu chuột thiếu nút hông, bấm nút ở mục **Start with** và gán một phím còn trống.
 
-Mọi thay đổi tự lưu ngay, tắt app mở lại vẫn còn. Hai combo có thể chạy chồng lên nhau, ví dụ Combo 1 là chiêu (Mouse 4 → Q E T) và Combo 2 là bình máu (R → R D Space). Nút bắt đầu chỉ dùng để chạy các bước, game không nhận nút đó; muốn game cũng nhận thì đặt chính nút đó làm bước 1. Dải trạng thái phía trên cho biết app đang **Armed** hay **Paused** và từng combo đã gửi tới bước nào: xanh lá là đủ, đỏ là bị hủy. Bấm thu nhỏ để app xuống khay hệ thống ở góc phải thanh tác vụ; icon chuyển xanh khi đang bật. Bấm icon để mở lại, chuột phải để **Pause** hoặc **Quit**. Nút X thoát hẳn.
+Mọi thay đổi tự lưu ngay, tắt app mở lại vẫn còn. Hai combo có thể chạy chồng lên nhau, ví dụ Combo 1 là chiêu (Mouse 4 → Q E T) và Combo 2 là bình (R → D). Nút bắt đầu vẫn làm việc của nó trong game: bấm R thì game uống bình máu, rồi app bấm D cho bình mana; bấm Mouse 4 thì skill gán ở Mouse 4 vẫn ra, rồi tới Q E T. Dải trạng thái phía trên cho biết app đang **Armed** hay **Paused** và từng combo đã gửi tới bước nào: xanh lá là đủ, đỏ là bị hủy. Bấm thu nhỏ để app xuống khay hệ thống ở góc phải thanh tác vụ; icon chuyển xanh khi đang bật. Bấm icon để mở lại, chuột phải để **Pause** hoặc **Quit**. Nút X thoát hẳn.
 
 ## 🎯 Ai làm gì
 

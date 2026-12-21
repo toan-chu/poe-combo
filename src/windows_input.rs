@@ -57,6 +57,8 @@ pub struct Controls {
     /// What the hooks did with recent presses during a TXT test, newest last.
     pub log: VecDeque<String>,
     log_version: u64,
+    /// Keys this app just sent, so raw input does not mistake them for presses.
+    sent: VecDeque<(Button, Instant)>,
     refusal: &'static str,
     held: HashSet<Button>,
     swallowed: HashSet<Button>,
@@ -74,6 +76,7 @@ impl Controls {
             tray_ready: false,
             log: VecDeque::new(),
             log_version: 0,
+            sent: VecDeque::new(),
             refusal: "",
             held: HashSet::new(),
             swallowed: HashSet::new(),
@@ -111,6 +114,17 @@ impl Controls {
             "the active window is not the selected game"
         };
         false
+    }
+
+    fn recently_sent(&mut self, button: Button) -> bool {
+        while self
+            .sent
+            .front()
+            .is_some_and(|(_, at)| at.elapsed().as_millis() > 300)
+        {
+            self.sent.pop_front();
+        }
+        self.sent.iter().any(|(key, _)| *key == button)
     }
 
     fn note(&mut self, text: String) {
@@ -197,7 +211,6 @@ impl Controls {
                     .filter(|combo| combo.trigger == button)
                     .map(|c| (slot, c))
             });
-        // The start button only starts the steps; the game never receives it.
         let Some((slot, combo)) = started else {
             if !matches!(button, Button::Mouse(1..=3)) {
                 self.note(format!("{label}: not a start button"));
@@ -213,7 +226,8 @@ impl Controls {
         }
         self.session.trigger(slot, &combo, Instant::now());
         self.note(format!("{label}: Combo {} started", slot + 1));
-        self.consume(button, pulse)
+        // The start button keeps its own action in the game, e.g. R drinks a flask first.
+        false
     }
 }
 
@@ -255,6 +269,10 @@ thread_local! {
     static LOG_SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static KEYBOARD_HOOK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static REHOOK_TICKS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// The last key the keyboard hook handled, so raw input does not handle it twice.
+    static HOOK_SAW: std::cell::Cell<Option<(Button, bool, Instant)>> =
+        const { std::cell::Cell::new(None) };
+    static RAW_WINDOW: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Two threads: one that only listens to the keyboard and mouse, so Windows never
@@ -335,7 +353,12 @@ fn install_hooks() -> io::Result<Teardown> {
             WINEVENT_OUTOFCONTEXT,
         );
         let error = io::Error::last_os_error();
+        listen_raw_keyboard(module);
         let teardown = move || {
+            let raw = RAW_WINDOW.replace(0) as HWND;
+            if !raw.is_null() {
+                DestroyWindow(raw);
+            }
             if !focus.is_null() {
                 UnhookWinEvent(focus);
             }
@@ -353,6 +376,116 @@ fn install_hooks() -> io::Result<Teardown> {
         }
         Ok(Box::new(teardown))
     }
+}
+
+/// A second way to hear the keyboard. On some PCs the low-level keyboard hook never
+/// receives keys (other software in the hook chain), while raw input still does.
+/// Raw input cannot hold a key back, so F9 also reaches the game when heard only here.
+fn listen_raw_keyboard(module: windows_sys::Win32::Foundation::HMODULE) {
+    use windows_sys::Win32::UI::Input::{RAWINPUTDEVICE, RIDEV_INPUTSINK, RegisterRawInputDevices};
+    let class: Vec<u16> = "PoEComboRawInput".encode_utf16().chain([0]).collect();
+    // The window lives on the hook thread and is destroyed with the hooks.
+    unsafe {
+        let description = WNDCLASSW {
+            lpfnWndProc: Some(raw_input_proc),
+            hInstance: module,
+            lpszClassName: class.as_ptr(),
+            ..Default::default()
+        };
+        RegisterClassW(&description);
+        let window = CreateWindowExW(
+            0,
+            class.as_ptr(),
+            class.as_ptr(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            null_mut(),
+            module,
+            null(),
+        );
+        if window.is_null() {
+            return;
+        }
+        RAW_WINDOW.set(window as usize);
+        let device = RAWINPUTDEVICE {
+            usUsagePage: 0x01,
+            usUsage: 0x06,
+            dwFlags: RIDEV_INPUTSINK,
+            hwndTarget: window,
+        };
+        RegisterRawInputDevices(&device, 1, size_of::<RAWINPUTDEVICE>() as u32);
+    }
+}
+
+unsafe extern "system" fn raw_input_proc(
+    window: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    use windows_sys::Win32::UI::Input::{
+        GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTHEADER, RID_INPUT, RIM_TYPEKEYBOARD,
+    };
+    if message == WM_INPUT {
+        let mut raw = RAWINPUT::default();
+        let mut size = size_of::<RAWINPUT>() as u32;
+        // Windows fills `raw` for the handle it just delivered.
+        let read = unsafe {
+            GetRawInputData(
+                lparam as HRAWINPUT,
+                RID_INPUT,
+                (&raw mut raw).cast(),
+                &mut size,
+                size_of::<RAWINPUTHEADER>() as u32,
+            )
+        };
+        if read != u32::MAX && raw.header.dwType == RIM_TYPEKEYBOARD {
+            // The union holds keyboard data for RIM_TYPEKEYBOARD.
+            let keyboard = unsafe { raw.data.keyboard };
+            if keyboard.VKey != 0xFF {
+                let down = keyboard.Flags & 1 == 0;
+                let button = hook_key(u32::from(keyboard.VKey), u32::from(keyboard.MakeCode));
+                let seen = HOOK_SAW.get().is_some_and(|(key, pressed, at)| {
+                    key == button && pressed == down && at.elapsed().as_millis() < 250
+                });
+                if !seen {
+                    raw_dispatch(button, down);
+                }
+            }
+        }
+    }
+    unsafe { DefWindowProcW(window, message, wparam, lparam) }
+}
+
+/// Handles a key heard only through raw input. It cannot be held back from the game.
+fn raw_dispatch(button: Button, down: bool) {
+    WORKER.with(|worker| {
+        let borrowed = worker.borrow();
+        let Some(data) = borrowed.as_ref() else {
+            return;
+        };
+        let Ok(mut state) = data.shared.lock() else {
+            return;
+        };
+        if state.recently_sent(button) {
+            return;
+        }
+        let previous = state.session.status;
+        let capturing = state.capture.is_some();
+        // A raw key never reaches the capture dialog through here: the dialog reads its own keys.
+        if !capturing {
+            state.handle(button, down, false, foreground());
+        }
+        let changed = previous != state.session.status;
+        drop(state);
+        if changed {
+            data.gui.request_repaint();
+        }
+    });
 }
 
 /// Input methods such as UniKey reinstall their keyboard hook to stay first and may
@@ -609,6 +742,7 @@ fn tick(data: &WorkerData) {
             && state.session.generation() == generation
         {
             if sent {
+                state.sent.push_back((button, Instant::now()));
                 state.session.record_sent(slot, Instant::now());
             } else {
                 state.session.pause(Status::SendFailed);
@@ -821,7 +955,9 @@ unsafe extern "system" fn keyboard_hook(code: i32, message: WPARAM, data: LPARAM
             }
             false
         } else {
-            dispatch(hook_key(input.vkCode, input.scanCode), down, false)
+            let button = hook_key(input.vkCode, input.scanCode);
+            HOOK_SAW.set(Some((button, down, Instant::now())));
+            dispatch(button, down, false)
         } {
             return 1;
         }
@@ -1040,7 +1176,9 @@ mod tests {
         let trigger = controls.settings.combos[0].trigger;
         assert!(!controls.handle(trigger, true, false, OTHER_WINDOW));
         assert!(!controls.handle(trigger, false, false, OTHER_WINDOW));
-        assert!(controls.handle(trigger, true, false, TEST_WINDOW));
+        // Starting a combo never holds the start button back from the window.
+        assert!(!controls.handle(trigger, true, false, TEST_WINDOW));
+        assert_eq!(controls.session.status, Status::Running);
 
         let now = Instant::now();
         assert_eq!(

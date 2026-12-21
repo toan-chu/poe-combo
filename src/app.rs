@@ -272,9 +272,9 @@ impl App {
                 let mut button = None;
                 ui.horizontal(|ui| {
                     for mouse in [Button::Mouse(1), Button::Mouse(2), Button::Mouse(3)] {
-                        // Arm/pause and start buttons are kept from the game, and a held-back
-                        // left click would stop ordinary clicks in the game and TXT.
-                        if !matches!(target, Capture::Step(..)) && mouse == Button::Mouse(1) {
+                        // Arm/pause is held back from the game; on left click that would stop
+                        // ordinary clicks in the game and TXT.
+                        if target == Capture::Toggle && mouse == Button::Mouse(1) {
                             continue;
                         }
                         if ui.button(mouse.label()).clicked() {
@@ -548,7 +548,9 @@ impl App {
                     .unwrap_or_else(|| "Record a button".into());
                 start = ui
                     .add_sized([(inner - 80.0).min(150.0), 30.0], WidgetButton::new(label))
-                    .on_hover_text("The button that runs the steps below")
+                    .on_hover_text(
+                        "Keeps its own action in the game, then the app runs the steps below",
+                    )
                     .clicked();
             });
             ui.add_space(4.0);
@@ -1096,8 +1098,7 @@ mod tests {
         assert!(toggle.iter().any(|text| text == "Right click"));
         assert!(!toggle.iter().any(|text| text == "Left click"));
         let start = texts(&mut app, Capture::Trigger(0));
-        assert!(start.iter().any(|text| text == "Right click"));
-        assert!(!start.iter().any(|text| text == "Left click"));
+        assert!(start.iter().any(|text| text == "Left click"));
         let step = texts(&mut app, Capture::Step(0, 0));
         assert!(step.iter().any(|text| text == "Left click"));
     }
