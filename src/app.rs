@@ -211,6 +211,58 @@ impl App {
         }
     }
 
+    fn capture_dialog(&mut self, ctx: &egui::Context) {
+        let Some((target, _)) = self.shared.lock().expect("controls").capture else {
+            return;
+        };
+        let title = match target {
+            Capture::Trigger => "Record combo trigger",
+            Capture::Toggle => "Record arm/pause button",
+            Capture::Step(_) => "Record step action",
+        };
+        let dialog = egui::Modal::new(egui::Id::unique("input-capture"))
+            .frame(appearance::panel().inner_margin(22))
+            .show(ctx, |ui| {
+                ui.set_width(350.0);
+                ui.label(
+                    RichText::new(title)
+                        .font(appearance::heading(25.0))
+                        .color(GOLD),
+                );
+                ui.add_space(5.0);
+                ui.label("Press a key, a side button, or scroll.");
+                ui.label(RichText::new("For a primary mouse button, choose below.").color(MUTED));
+                ui.add_space(8.0);
+                let mut button = None;
+                ui.horizontal(|ui| {
+                    for mouse in [Button::Mouse(1), Button::Mouse(2), Button::Mouse(3)] {
+                        if ui.button(mouse.label()).clicked() {
+                            button = Some(mouse);
+                        }
+                    }
+                });
+                ui.add_space(10.0);
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if target == Capture::Toggle && ui.button("Use F9").clicked() {
+                        button = Some(Button::F9);
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.button("Cancel").clicked() {
+                            ui.close();
+                        }
+                    });
+                });
+                button
+            });
+        if dialog.inner.is_some() || dialog.should_close() {
+            let pending = self.shared.lock().expect("controls").capture.take();
+            if let (Some((pending, _)), Some(button)) = (pending, dialog.inner) {
+                self.apply_capture(pending, button);
+            }
+        }
+    }
+
     fn switch_game(&mut self, game: Game) {
         if game == self.game {
             return;
@@ -310,7 +362,7 @@ impl App {
     }
 
     fn library(&mut self, ui: &mut egui::Ui, height: f32) {
-        appearance::panel().show(ui, |ui| {
+        appearance::settings_panel().show(ui, |ui| {
             ui.set_min_size(vec2(207.0, height - 28.0));
             ui.set_max_width(207.0);
             ui.label(RichText::new("Game").color(MUTED));
@@ -384,7 +436,7 @@ impl App {
 
     fn editor(&mut self, ui: &mut egui::Ui, height: f32) {
         let editor_width = ui.available_width();
-        appearance::panel().show(ui, |ui| {
+        appearance::settings_panel().show(ui, |ui| {
             ui.set_min_size(vec2(editor_width - 28.0, height - 28.0));
             let footer_top = ui.cursor().top() + height - 82.0;
             ui.horizontal(|ui| {
@@ -586,7 +638,7 @@ impl App {
             });
         });
         let hint = if capturing {
-            "Press a mouse button or key. Esc cancels."
+            "Recording an input. Esc cancels."
         } else if self.message.is_empty() {
             "Arm inside the game or TXT window. Enter pauses for chat."
         } else {
@@ -630,6 +682,9 @@ impl App {
             .show(ui, |ui| {
                 let editing = self.page == Page::Settings;
                 self.artwork.banner(ui, editing);
+                if editing {
+                    self.artwork.settings_background(ui);
+                }
                 egui::Frame::new().inner_margin(20).show(ui, |ui| {
                     if !editing {
                         let (status, progress) = {
@@ -697,6 +752,7 @@ impl App {
                     self.footer(ui);
                 });
             });
+        self.capture_dialog(ui.ctx());
 
         let open = self
             .txt
@@ -721,6 +777,27 @@ fn first_draft(settings: &Settings, game: Game) -> Draft {
 mod tests {
     use super::*;
 
+    fn test_app(ctx: &egui::Context, setup_complete: bool) -> App {
+        let settings = Settings {
+            setup_complete,
+            ..Settings::default()
+        };
+        let game = settings.active_game;
+        App {
+            page: Page::start(&settings),
+            draft: first_draft(&settings, game),
+            shared: Arc::new(Mutex::new(Controls::new(settings.clone()))),
+            settings,
+            game,
+            worker: None,
+            artwork: Artwork::load(ctx),
+            message: String::new(),
+            txt: None,
+            icon_source: None,
+            caption_styled: false,
+        }
+    }
+
     #[test]
     fn draft_accepts_fractional_seconds_up_to_half_a_second() {
         let settings = Settings::default();
@@ -742,24 +819,7 @@ mod tests {
     fn startup_renders_settings_first_and_landing_for_saved_profiles() {
         let ctx = egui::Context::default();
         for (setup_complete, expected_label) in [(false, "First setup"), (true, "Combo progress")] {
-            let settings = Settings {
-                setup_complete,
-                ..Settings::default()
-            };
-            let game = settings.active_game;
-            let mut app = App {
-                page: Page::start(&settings),
-                draft: first_draft(&settings, game),
-                shared: Arc::new(Mutex::new(Controls::new(settings.clone()))),
-                settings,
-                game,
-                worker: None,
-                artwork: Artwork::load(&ctx),
-                message: String::new(),
-                txt: None,
-                icon_source: None,
-                caption_styled: false,
-            };
+            let mut app = test_app(&ctx, setup_complete);
             let mut output = ctx.run_ui(
                 egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
@@ -779,5 +839,57 @@ mod tests {
                 "The offscreen frame did not show {expected_label}"
             );
         }
+    }
+
+    #[test]
+    fn selecting_right_click_in_the_dialog_records_right_click() {
+        let ctx = egui::Context::default();
+        let mut app = test_app(&ctx, false);
+        app.shared.lock().unwrap().capture = Some((
+            Capture::Step(0),
+            crate::combo::WindowId { handle: 1, pid: 2 },
+        ));
+        let render = |app: &mut App, events| {
+            let mut frame = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        vec2(800.0, 585.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| app.draw(ui),
+            );
+            frame.textures_delta.clear();
+            frame.shapes
+        };
+        render(&mut app, vec![]);
+        let shapes = render(&mut app, vec![]);
+        let position = shapes
+            .iter()
+            .find_map(|item| match &item.shape {
+                egui::Shape::Text(text) if text.galley.job.text == "Right click" => {
+                    Some(text.pos + text.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+            .expect("The mouse assignment choice is visible");
+        for pressed in [true, false] {
+            render(
+                &mut app,
+                vec![
+                    egui::Event::PointerMoved(position),
+                    egui::Event::PointerButton {
+                        pos: position,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        assert_eq!(app.draft.steps[0].button, Some(Button::Mouse(2)));
+        assert!(app.shared.lock().unwrap().capture.is_none());
     }
 }

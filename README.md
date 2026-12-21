@@ -2,7 +2,7 @@
 
 ![Điện đá dưới trăng với ba phù văn tượng trưng cho các bước của combo](docs/media/banner.png)
 
-![MIT](https://img.shields.io/badge/license-MIT-gold) ![Rust](https://img.shields.io/badge/Rust-2024-d4763d) ![Windows](https://img.shields.io/badge/platform-Windows%2011%20x64-4274af) ![9 phép thử đạt](https://img.shields.io/badge/tests-9%20passed-44745d)
+![MIT](https://img.shields.io/badge/license-MIT-gold) ![Rust](https://img.shields.io/badge/Rust-2024-d4763d) ![Windows](https://img.shields.io/badge/platform-Windows%2011%20x64-4274af) ![11 phép thử đạt](https://img.shields.io/badge/tests-11%20passed-44745d)
 
 > **Cài combo nút chuột và phím cho lối chơi một tay trong Path of Exile 1 và 2.**
 > Bấm nút đã gán → chờ theo từng bước → gửi các thao tác vào cửa sổ game hoặc cửa sổ thử TXT.
@@ -35,13 +35,13 @@ Settings -> Test with TXT -> Save combo -> Landing
 
 Mở `poe-combo.exe` bằng quyền người dùng thông thường trên Windows 11 x64.
 
-Để đổi giao diện cục bộ, đặt `landing.png` và `setting.png` trong thư mục `Theme` cạnh file EXE. Tiêu đề dùng Fontin Small Caps nếu máy đã cài. Khi chọn file game, app lấy icon Windows từ file đó. [Fontin](https://www.exljbris.com/fontin.html) · [Album màn hình tải chính thức của PoE 2](https://pathofexile2.com/news/14762)
+Để đổi giao diện cục bộ, đặt `record.png` cho Landing và `setting.png` cho Settings trong thư mục `Theme` cạnh file EXE. Tiêu đề dùng Fontin Small Caps nếu máy đã cài. Khi chọn file game, app lấy icon Windows từ file đó. [Fontin](https://www.exljbris.com/fontin.html) · [Album màn hình tải chính thức của PoE 2](https://pathofexile2.com/news/14762)
 
 ## 📋 Dùng thế nào
 
 1. Trong **Settings**, chọn **Path of Exile 2** hoặc **Path of Exile 1**. Khi chơi, bấm **Select game executable** và chọn file `.exe` của tiến trình game. Có thể tìm tại **Task Manager → Details → Open file location**. Bạn có thể thử TXT trước khi chọn game.
 2. Chọn combo mẫu hoặc **New combo**. Bấm **Trigger** rồi bấm nút muốn gán. Thêm phím ở cột **Action** và đặt thời gian chờ mỗi bước từ **0 đến 0,5 giây**. Bước thêm mới mặc định chờ 0,5 giây. Dùng **Up / Down** để đổi thứ tự, **Test with TXT** để thử bản nháp và **Save combo** để lưu rồi về Landing.
-3. App nhận chuột trái, phải, giữa, Mouse 4/5 và cuộn. Với các nút riêng của chuột nhiều nút, dùng phần mềm của hãng để gán mỗi nút thành một phím riêng rồi ghi nhận trong app. Ví dụ dùng F13–F24 nếu chuột hỗ trợ.
+3. Khi cửa sổ ghi nút mở, bấm phím, nút hông hoặc cuộn để gán. Dùng **Left click**, **Right click** và **Middle click** trong cửa sổ để gán ba nút chuột chính. Mục **Arm or pause** có nút **Use F9** để khôi phục phím mặc định. Với các nút riêng của chuột nhiều nút, có thể gán chúng thành phím F13–F24 trong phần mềm của hãng nếu chuột hỗ trợ.
 4. Sang cửa sổ đích, bấm **F9** rồi bấm nút kích hoạt. Có thể đổi F9 thành nút chuột ở **Arm or pause** trong Settings. Cửa sổ thử có **Open TXT** và **Save TXT as…** để giữ kết quả.
 5. **Enter** tự dừng combo để vào chat. **Alt+Tab** cũng hủy các bước đang chờ. Đóng chat hoặc quay lại game rồi bấm **F9** để bật lại. Nếu mở chat bằng cách khác, bấm nút tạm dừng trước.
 

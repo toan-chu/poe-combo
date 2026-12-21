@@ -2,6 +2,7 @@
 /dist/
 /Theme/
 /docs/landing.png
+/docs/record.png
 /docs/setting.png
 /docs/shots/local-*.png
 /.env

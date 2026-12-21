@@ -9,7 +9,7 @@ App Windows cho người chơi cần điều khiển bằng một tay hoặc b�
 ## Trải nghiệm
 
 1. Lần đầu mở Settings để chọn Path of Exile 2 hoặc Path of Exile 1 và cấu hình combo. Mỗi game có thể lưu nhiều combo với các nút kích hoạt riêng.
-2. Chọn **Ghi nhận nút** rồi bấm nút chuột hoặc phím muốn dùng. App hiện tên tín hiệu nhận được.
+2. Mở cửa sổ ghi nút rồi bấm phím, nút hông hoặc cuộn. Chuột trái, phải và giữa dùng nút chọn riêng trong cửa sổ. Phím bật/tạm dừng có lựa chọn **Use F9**.
 3. Thêm và sắp xếp các bước. Mỗi dòng có nút cần bấm và thời gian chờ từ 0 đến 0,5 giây tính từ bước trước. Bước thêm mới mặc định chờ 0,5 giây. Khi mở cấu hình cũ, mọi độ trễ dài hơn được đưa về 0,5 giây.
 4. **Save combo** lưu cấu hình và đưa về Landing. Lần sau app mở thẳng Landing và hiển thị game, danh sách combo, trạng thái và tiến độ gần nhất. **Settings** mở lại trình chỉnh sửa. Có thể thử bản nháp trong cửa sổ TXT trước khi lưu.
 5. Mỗi lần bấm chạy tối đa một chuỗi. Trong lúc chuỗi đang chạy, app bỏ qua các lần bấm kích hoạt tiếp theo. Dừng chuỗi sẽ bỏ các bước đang đợi.
@@ -45,7 +45,7 @@ App Windows cho người chơi cần điều khiển bằng một tay hoặc b�
 
 ## Giao diện và phát hành
 
-- Phong cách dark fantasy lấy cảm hứng từ PoE với nền sẫm và chữ tiêu đề có chân. Tiêu đề ưu tiên Fontin nếu người dùng đã tự cài từ nhà phát hành, dùng Georgia của Windows khi có sẵn. Chữ nội dung dùng phông từ egui. Hai ảnh người dùng gửi được app đọc từ thư mục Theme hoặc docs ở bản chạy cục bộ.
+- Phong cách dark fantasy lấy cảm hứng từ PoE với nền sẫm và chữ tiêu đề có chân. Tiêu đề ưu tiên Fontin nếu người dùng đã tự cài từ nhà phát hành, dùng Georgia của Windows khi có sẵn. Ảnh pháp sư `record.png` dùng cho Landing. Ảnh quái vật `setting.png` hiện qua các khung nền tối bán trong suốt trong Settings. App đọc ảnh từ Theme hoặc docs ở bản chạy cục bộ.
 - Mã nguồn dùng MIT, README có hướng dẫn dùng chuột nhiều nút, chat, cách thử tệp TXT, cách dựng app và điều khoản PoE liên quan. Giữ giấy phép riêng của phông và hình bên thứ ba. Chuẩn bị kho Git cục bộ và cấu trúc GitHub để người dùng tự đưa lên từ máy của mình.
 - Giới hạn kiểm tra hiện tại là Windows và TXT. Khả năng nhận thao tác của từng bản PoE chưa được chạy xác minh. Công cụ chạy bên ngoài game, dùng API nhập liệu và thông tin cửa sổ của Windows.
 

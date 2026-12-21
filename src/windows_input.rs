@@ -27,7 +27,7 @@ pub const EDITOR_TITLE: &str = "PoE Combo";
 pub const TEST_TITLE: &str = "PoE Combo - TXT test";
 const OUTPUT_PREFIX: usize = 0x504F_4543_0000_0000;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Capture {
     Trigger,
     Toggle,
@@ -126,7 +126,8 @@ impl Controls {
                 self.capture = None;
                 return self.consume(button, pulse);
             }
-            if button.bindable() {
+            // The dialog's own buttons use the first three mouse buttons.
+            if button.bindable() && !matches!(button, Button::Mouse(1..=3)) {
                 self.capture = None;
                 self.picked = Some((capture, button));
                 return self.consume(button, pulse);
@@ -621,6 +622,32 @@ mod tests {
 
     const TEST_WINDOW: WindowId = WindowId { handle: 1, pid: 21 };
     const OTHER_WINDOW: WindowId = WindowId { handle: 2, pid: 21 };
+
+    #[test]
+    fn editor_clicks_leave_capture_open_for_f9_and_t() {
+        for (target, key) in [
+            (Capture::Toggle, Button::F9),
+            (Capture::Step(0), Button::Key(b'T' as u16)),
+            (Capture::Trigger, Button::Mouse(4)),
+        ] {
+            let mut controls = Controls::new(Settings::default());
+            if target == Capture::Toggle {
+                controls.settings.toggle = Button::Mouse(1);
+            }
+            controls.capture = Some((target, TEST_WINDOW));
+
+            for mouse in [Button::Mouse(1), Button::Mouse(2), Button::Mouse(3)] {
+                assert!(!controls.handle(mouse, true, false, TEST_WINDOW));
+                assert!(!controls.handle(mouse, false, false, TEST_WINDOW));
+                assert_eq!(controls.capture, Some((target, TEST_WINDOW)));
+                assert_eq!(controls.picked, None);
+            }
+
+            assert!(controls.handle(key, true, false, TEST_WINDOW));
+            assert_eq!(controls.picked, Some((target, key)));
+            assert_eq!(controls.capture, None);
+        }
+    }
 
     #[test]
     fn txt_trigger_is_scoped_to_the_exact_window_and_enter_cancels_the_rest() {

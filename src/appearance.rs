@@ -13,7 +13,7 @@ pub const MUTED: Color32 = Color32::from_rgb(176, 188, 201);
 pub const TEXT: Color32 = Color32::from_rgb(241, 238, 229);
 
 pub struct Artwork {
-    landing: Option<TextureHandle>,
+    record: Option<TextureHandle>,
     settings: Option<TextureHandle>,
 }
 
@@ -46,12 +46,14 @@ impl Artwork {
                 .insert(egui::TextStyle::Button, egui::FontId::proportional(14.0));
         });
         configure_fonts(ctx);
-        let landing = texture(ctx, "landing.png").or_else(|| {
-            let bytes = include_bytes!("../docs/media/banner.png");
-            texture_from_image(ctx, "original banner", image::load_from_memory(bytes).ok()?)
-        });
-        let settings = texture(ctx, "setting.png").or_else(|| landing.clone());
-        Self { landing, settings }
+        let record = texture(ctx, "record.png")
+            .or_else(|| texture(ctx, "landing.png"))
+            .or_else(|| {
+                let bytes = include_bytes!("../docs/media/banner.png");
+                texture_from_image(ctx, "original banner", image::load_from_memory(bytes).ok()?)
+            });
+        let settings = texture(ctx, "setting.png").or_else(|| record.clone());
+        Self { record, settings }
     }
 
     pub fn banner(&self, ui: &mut egui::Ui, editing: bool) {
@@ -63,9 +65,9 @@ impl Artwork {
         let paint = ui.painter_at(rect);
         paint.rect_filled(rect, 0.0, Color32::from_rgb(27, 41, 59));
         let (art, title, size, anchor) = if editing {
-            (self.settings.as_ref(), "Settings", 35.0, 0.28)
+            (self.settings.as_ref(), "Settings", 35.0, 0.20)
         } else {
-            (self.landing.as_ref(), "PoE Combo", 53.0, 0.12)
+            (self.record.as_ref(), "PoE Combo", 53.0, 0.66)
         };
         paint_image(&paint, rect, art, 237, anchor);
         let fade = Rect::from_min_max(
@@ -107,6 +109,13 @@ impl Artwork {
             TEXT,
         );
     }
+
+    pub fn settings_background(&self, ui: &egui::Ui) {
+        let area = ui.available_rect_before_wrap();
+        let painter = ui.painter_at(area);
+        paint_image(&painter, area, self.settings.as_ref(), 220, 0.46);
+        painter.rect_filled(area, 0.0, Color32::from_black_alpha(30));
+    }
 }
 
 pub fn primary(label: &str) -> egui::Button<'_> {
@@ -142,6 +151,10 @@ pub fn panel() -> egui::Frame {
         .stroke(Stroke::new(1.0, LINE))
         .corner_radius(6.0)
         .inner_margin(14)
+}
+
+pub fn settings_panel() -> egui::Frame {
+    panel().fill(Color32::from_rgba_unmultiplied(11, 16, 23, 152))
 }
 
 fn configure_fonts(ctx: &egui::Context) {
