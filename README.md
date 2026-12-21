@@ -2,7 +2,7 @@
 
 ![Pháp sư Path of Exile 2, ảnh nền của app](docs/media/background.png)
 
-![MIT](https://img.shields.io/badge/license-MIT-gold) ![Rust](https://img.shields.io/badge/Rust-2024-d4763d) ![Windows](https://img.shields.io/badge/platform-Windows%2011%20x64-4274af) ![22 phép thử đạt](https://img.shields.io/badge/tests-22%20passed-44745d)
+![MIT](https://img.shields.io/badge/license-MIT-gold) ![Rust](https://img.shields.io/badge/Rust-2024-d4763d) ![Windows](https://img.shields.io/badge/platform-Windows%2011%20x64-4274af) ![23 phép thử đạt](https://img.shields.io/badge/tests-23%20passed-44745d)
 
 **[⬇️ Tải poe-combo.exe (bản mới nhất)](https://github.com/toan-chu/poe-combo/releases/latest/download/poe-combo.exe)** · [Mọi bản phát hành](https://github.com/toan-chu/poe-combo/releases) — Windows 11 x64, tải về chạy luôn, không cần cài.
 

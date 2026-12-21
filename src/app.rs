@@ -370,6 +370,20 @@ impl App {
         });
     }
 
+    /// Keeps an open TXT test on the combos shown in the cards, so a start button
+    /// recorded after opening TXT works there too.
+    fn sync_test(&mut self) {
+        if self.txt.is_none() {
+            return;
+        }
+        let Ok(combos) = self.combos() else {
+            return;
+        };
+        if let Some(test) = self.shared.lock().expect("controls").test.as_mut() {
+            test.drafts = Some(combos);
+        }
+    }
+
     fn close_test(&mut self) {
         if self.txt.take().is_some() {
             let mut control = self.shared.lock().expect("controls");
@@ -786,6 +800,7 @@ impl App {
             });
         self.capture_dialog(ui.ctx());
         self.autosave();
+        self.sync_test();
 
         let open = self
             .txt
@@ -1080,5 +1095,26 @@ mod tests {
         let saved = app.settings.slots(Game::Poe2);
         assert_eq!(saved[1].unwrap().steps[0].button, Button::Key(0x20));
         assert!(app.saved());
+    }
+
+    #[test]
+    fn an_open_txt_test_follows_the_cards_as_they_change() {
+        let ctx = egui::Context::default();
+        let mut app = test_app(&ctx, true);
+        app.txt = Some(Txt::default());
+        app.shared.lock().unwrap().test = Some(TestScope {
+            window: None,
+            drafts: Some(app.combos().unwrap()),
+        });
+        // Combo 2 is set up while the TXT window is already open.
+        app.drafts[1].trigger = Some(Button::Key(b'R' as u16));
+        app.drafts[1].steps[0].button = Some(Button::Key(b'D' as u16));
+        app.sync_test();
+        let control = app.shared.lock().unwrap();
+        let drafts = control.test.as_ref().unwrap().drafts.as_ref().unwrap();
+        assert_eq!(
+            drafts[1].as_ref().unwrap().trigger,
+            Button::Key(b'R' as u16)
+        );
     }
 }
