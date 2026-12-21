@@ -11,11 +11,14 @@ pub const LINE: Color32 = Color32::from_rgb(63, 73, 84);
 pub const GOLD: Color32 = Color32::from_rgb(231, 197, 143);
 pub const MUTED: Color32 = Color32::from_rgb(176, 188, 201);
 pub const TEXT: Color32 = Color32::from_rgb(241, 238, 229);
+pub const COPYRIGHT: &str = "© 2026 Toan Chu · MIT License";
 const BANNER_PNG: &[u8] = include_bytes!("../docs/media/banner.png");
 
+pub const BANNER_HEIGHT: f32 = 104.0;
+
+/// One picture fills the window: a chosen PNG, the local Theme art, or the bundled banner.
 pub struct Artwork {
-    record: Option<TextureHandle>,
-    settings: Option<TextureHandle>,
+    art: Option<TextureHandle>,
 }
 
 impl Artwork {
@@ -49,44 +52,57 @@ impl Artwork {
         configure_fonts(ctx);
     }
 
-    pub fn load(ctx: &egui::Context) -> Self {
-        let record = texture(ctx, "record.png")
-            .or_else(|| texture(ctx, "landing.png"))
-            .or_else(|| {
-                texture_from_image(
-                    ctx,
-                    "original banner",
-                    image::load_from_memory(BANNER_PNG).ok()?,
-                )
-            });
-        let settings = texture(ctx, "setting.png").or_else(|| record.clone());
-        Self { record, settings }
+    /// Returns the artwork and, when a chosen picture could not be used, the reason.
+    pub fn load(ctx: &egui::Context, chosen: Option<&Path>) -> (Self, Option<String>) {
+        let mut problem = None;
+        if let Some(path) = chosen {
+            match image::open(path) {
+                Ok(decoded) => {
+                    if let Some(art) = texture_from_image(ctx, "chosen background", decoded) {
+                        return (Self { art: Some(art) }, None);
+                    }
+                }
+                Err(error) => {
+                    problem = Some(format!("Could not open the background picture: {error}"));
+                }
+            }
+        }
+        let art = texture(ctx, "record.png").or_else(|| {
+            texture_from_image(
+                ctx,
+                "original banner",
+                image::load_from_memory(BANNER_PNG).ok()?,
+            )
+        });
+        (Self { art }, problem)
     }
 
-    pub fn banner(&self, ui: &mut egui::Ui, editing: bool) {
-        let height = if editing { 110.0 } else { 218.0 };
+    /// Paints the picture behind the whole page and darkens the part below the banner.
+    pub fn backdrop(&self, ui: &egui::Ui) {
+        let area = ui.max_rect();
+        let painter = ui.painter_at(area);
+        painter.rect_filled(area, 0.0, BACKGROUND);
+        paint_image(&painter, area, self.art.as_ref(), 255, 0.3);
+        let lower = Rect::from_min_max(pos2(area.left(), area.top() + BANNER_HEIGHT), area.max);
+        painter.rect_filled(lower, 0.0, Color32::from_black_alpha(125));
+    }
+
+    pub fn banner(&self, ui: &mut egui::Ui) {
         let (rect, _) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width(), height),
+            egui::vec2(ui.available_width(), BANNER_HEIGHT),
             egui::Sense::hover(),
         );
         let paint = ui.painter_at(rect);
-        paint.rect_filled(rect, 0.0, Color32::from_rgb(27, 41, 59));
-        let (art, title, size, anchor) = if editing {
-            (self.settings.as_ref(), "Settings", 35.0, 0.20)
-        } else {
-            (self.record.as_ref(), "PoE Combo", 53.0, 0.66)
-        };
-        paint_image(&paint, rect, art, 237, anchor);
         let fade = Rect::from_min_max(
             rect.min,
-            pos2(rect.left() + rect.width() * 0.72, rect.bottom()),
+            pos2(rect.left() + rect.width() * 0.6, rect.bottom()),
         );
         let mut mesh = egui::Mesh::default();
         for (point, color) in [
-            (fade.left_top(), BACKGROUND),
+            (fade.left_top(), BACKGROUND.gamma_multiply(0.85)),
             (fade.right_top(), Color32::TRANSPARENT),
             (fade.right_bottom(), Color32::TRANSPARENT),
-            (fade.left_bottom(), BACKGROUND),
+            (fade.left_bottom(), BACKGROUND.gamma_multiply(0.85)),
         ] {
             mesh.colored_vertex(point, color);
         }
@@ -98,30 +114,26 @@ impl Artwork {
             Stroke::new(1.0, GOLD.gamma_multiply(0.55)),
         );
         paint.text(
-            rect.left_top() + egui::vec2(27.0, height * 0.25),
+            rect.left_top() + egui::vec2(24.0, 20.0),
             egui::Align2::LEFT_TOP,
-            title,
-            heading(size),
+            "PoE Combo",
+            heading(38.0),
             GOLD,
         );
         paint.text(
-            rect.left_top() + egui::vec2(29.0, height * 0.25 + size + 7.0),
+            rect.left_top() + egui::vec2(26.0, 66.0),
             egui::Align2::LEFT_TOP,
-            if editing {
-                "Assign a trigger and arrange its actions"
-            } else {
-                "Your combos and their progress"
-            },
+            "One button, a whole combo",
             egui::FontId::proportional(15.0),
             TEXT,
         );
-    }
-
-    pub fn settings_background(&self, ui: &egui::Ui) {
-        let area = ui.available_rect_before_wrap();
-        let painter = ui.painter_at(area);
-        paint_image(&painter, area, self.settings.as_ref(), 220, 0.46);
-        painter.rect_filled(area, 0.0, Color32::from_black_alpha(30));
+        let credit = paint.layout_no_wrap(COPYRIGHT.into(), egui::FontId::proportional(13.0), GOLD);
+        let plate = Rect::from_min_size(
+            rect.right_bottom() - credit.size() - egui::vec2(24.0, 14.0),
+            credit.size() + egui::vec2(16.0, 8.0),
+        );
+        paint.rect_filled(plate, 3.0, Color32::from_black_alpha(170));
+        paint.galley(plate.min + egui::vec2(8.0, 4.0), credit, GOLD);
     }
 }
 

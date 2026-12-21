@@ -8,6 +8,7 @@ use std::io;
 use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
+use std::rc::Rc;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
@@ -48,6 +49,8 @@ pub struct Controls {
     pub session: Session,
     pub capture: Option<(Capture, WindowId)>,
     pub picked: Option<(Capture, Button)>,
+    /// True once the notification-area icon is in place, so minimizing can hide the window.
+    pub tray_ready: bool,
     held: HashSet<Button>,
     swallowed: HashSet<Button>,
 }
@@ -61,6 +64,7 @@ impl Controls {
             session: Session::default(),
             capture: None,
             picked: None,
+            tray_ready: false,
             held: HashSet::new(),
             swallowed: HashSet::new(),
         }
@@ -243,6 +247,7 @@ impl InputWorker {
                         started.send(Err(io::Error::last_os_error()))
                     };
                     if ready && sent.is_ok() {
+                        start_tray(&data);
                         while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
                             if message.message == WM_TIMER && message.wParam == timer {
                                 tick(&data);
@@ -252,6 +257,7 @@ impl InputWorker {
                             }
                         }
                     }
+                    crate::tray::destroy();
                     if timer != 0 {
                         KillTimer(null_mut(), timer);
                     }
@@ -335,6 +341,68 @@ fn foreground() -> WindowId {
     }
 }
 
+struct WindowSearch {
+    title: Vec<u16>,
+    pid: u32,
+    found: usize,
+}
+
+unsafe extern "system" fn match_window(window: HWND, search: LPARAM) -> i32 {
+    // `search` points at the WindowSearch owned by `own_window` for the whole enumeration.
+    let search = unsafe { &mut *(search as *mut WindowSearch) };
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(window, &mut pid) };
+    if pid != search.pid {
+        return 1;
+    }
+    let mut text = [0u16; 96];
+    let len = unsafe { GetWindowTextW(window, text.as_mut_ptr(), text.len() as i32) };
+    if len > 0 && text[..len as usize] == search.title[..] {
+        search.found = window as usize;
+        return 0;
+    }
+    1
+}
+
+/// Finds this app's top-level window by title, visible or hidden.
+pub fn own_window(title: &str) -> Option<usize> {
+    let mut search = WindowSearch {
+        title: title.encode_utf16().collect(),
+        pid: unsafe { GetCurrentProcessId() },
+        found: 0,
+    };
+    unsafe {
+        EnumWindows(
+            Some(match_window),
+            &mut search as *mut WindowSearch as LPARAM,
+        )
+    };
+    (search.found != 0).then_some(search.found)
+}
+
+/// Takes the window off the taskbar; the notification-area icon brings it back.
+pub fn hide_window(window: usize) {
+    unsafe { ShowWindow(window as HWND, SW_HIDE) };
+}
+
+pub fn show_window(window: usize) {
+    // Restores this app's own window and gives it the keyboard.
+    unsafe {
+        ShowWindow(window as HWND, SW_SHOW);
+        ShowWindow(window as HWND, SW_RESTORE);
+        SetForegroundWindow(window as HWND);
+    }
+}
+
+/// When a second copy starts, bring the running window back instead.
+pub fn show_running_copy() {
+    let title: Vec<u16> = EDITOR_TITLE.encode_utf16().chain([0]).collect();
+    let window = unsafe { FindWindowW(null(), title.as_ptr()) };
+    if !window.is_null() {
+        show_window(window as usize);
+    }
+}
+
 // Called on the GUI thread. GetWindowTextW can synchronously message our own window.
 pub fn focused_own_window(title: &str) -> Option<WindowId> {
     let window = foreground();
@@ -347,6 +415,39 @@ pub fn focused_own_window(title: &str) -> Option<WindowId> {
     (len > 0 && String::from_utf16_lossy(&text[..len as usize]) == title).then_some(window)
 }
 
+fn start_tray(data: &WorkerData) {
+    let commands = data.clone();
+    let pause = data.shared.clone();
+    let ready = crate::tray::create(
+        Rc::new(move |command| match command {
+            crate::tray::Command::Open => {
+                if let Some(window) = own_window(EDITOR_TITLE) {
+                    show_window(window);
+                }
+                commands.gui.request_repaint();
+            }
+            crate::tray::Command::Pause => {
+                if let Ok(mut state) = commands.shared.lock()
+                    && state.session.armed()
+                {
+                    state.session.pause(Status::Paused);
+                }
+                commands.gui.request_repaint();
+            }
+            crate::tray::Command::Quit => {
+                if let Some(window) = own_window(EDITOR_TITLE) {
+                    // The app closes the same way as with its own close button.
+                    unsafe { PostMessageW(window as HWND, WM_CLOSE, 0, 0) };
+                }
+            }
+        }),
+        Rc::new(move || pause.lock().is_ok_and(|state| state.session.armed())),
+    );
+    if let Ok(mut state) = data.shared.lock() {
+        state.tray_ready = ready;
+    }
+}
+
 fn tick(data: &WorkerData) {
     let Ok(mut state) = data.shared.lock() else {
         return;
@@ -355,7 +456,9 @@ fn tick(data: &WorkerData) {
     let button = state.session.next(foreground(), Instant::now());
     let generation = state.session.generation();
     let changed = state.session.status != before;
+    let (armed, status) = (state.session.armed(), state.session.status);
     drop(state);
+    crate::tray::sync(armed, status.label());
     if changed {
         data.gui.request_repaint();
     }

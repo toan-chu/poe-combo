@@ -15,6 +15,9 @@ pub struct Settings {
     pub poe2_path: Option<PathBuf>,
     pub poe1_path: Option<PathBuf>,
     pub combos: Vec<Combo>,
+    /// A PNG chosen by the user for the window background.
+    #[serde(default)]
+    pub background: Option<PathBuf>,
 }
 
 impl Default for Settings {
@@ -41,6 +44,7 @@ impl Default for Settings {
                     },
                 ],
             }],
+            background: None,
         }
     }
 }

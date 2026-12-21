@@ -2,16 +2,16 @@
 
 ![Điện đá dưới trăng với ba phù văn tượng trưng cho các bước của combo](docs/media/banner.png)
 
-![MIT](https://img.shields.io/badge/license-MIT-gold) ![Rust](https://img.shields.io/badge/Rust-2024-d4763d) ![Windows](https://img.shields.io/badge/platform-Windows%2011%20x64-4274af) ![12 phép thử đạt](https://img.shields.io/badge/tests-12%20passed-44745d)
+![MIT](https://img.shields.io/badge/license-MIT-gold) ![Rust](https://img.shields.io/badge/Rust-2024-d4763d) ![Windows](https://img.shields.io/badge/platform-Windows%2011%20x64-4274af) ![15 phép thử đạt](https://img.shields.io/badge/tests-15%20passed-44745d)
 
 > **Cài combo nút chuột và phím cho lối chơi một tay trong Path of Exile 1 và 2.**
 > Bấm nút đã gán → chờ theo từng bước → gửi các thao tác vào cửa sổ game hoặc cửa sổ thử TXT.
 
 ## ⚔️ Thử combo đầu tiên
 
-Mở `poe-combo.exe`. Lần đầu, app vào **Settings** với combo mẫu. Chọn **Test with TXT**, bấm **F9** để bật rồi bấm **Mouse 4**. Ô thử sẽ hiện `q` rồi thêm `e` sau nửa giây. Nếu chuột thiếu nút hông, bấm **Trigger** và gán một phím còn trống.
+Mở `poe-combo.exe`. App có một trang duy nhất với combo mẫu. Chọn **Test with TXT**, bấm **F9** để bật rồi bấm **Mouse 4**. Ô thử sẽ hiện `q` rồi thêm `e` sau nửa giây. Nếu chuột thiếu nút hông, bấm **Trigger** và gán một phím còn trống.
 
-Khi đã vừa tay, bấm **Save combo**. App về **Landing**, nơi xem game đang chọn, các combo đã lưu và từng bước đã gửi hoặc bị hủy. Những lần mở sau bắt đầu ở Landing.
+Khi đã vừa tay, bấm **Save combo**. Dải trạng thái phía trên luôn cho biết app đang **Armed** hay **Paused**, phím bật/tạm dừng và combo vừa chạy đã gửi tới bước nào. Bấm thu nhỏ để app xuống khay hệ thống ở góc phải thanh tác vụ; icon chuyển xanh khi đang bật. Bấm icon để mở lại, chuột phải để **Pause** hoặc **Quit**. Nút X thoát hẳn.
 
 ## 🎯 Ai làm gì
 
@@ -24,7 +24,7 @@ Khi đã vừa tay, bấm **Save combo**. App về **Landing**, nơi xem game đ
 ## 🔄 Luồng chạy
 
 ```text
-Settings -> Test with TXT -> Save combo -> Landing
+Combo editor -> Test with TXT -> Save combo -> (thu nhỏ xuống khay)
                                              |
                        Cửa sổ đích + F9 -> Bấm nút đã gán
                                              |
@@ -35,14 +35,14 @@ Settings -> Test with TXT -> Save combo -> Landing
 
 Mở `poe-combo.exe` bằng quyền người dùng thông thường trên Windows 11 x64.
 
-Để đổi giao diện cục bộ, đặt `record.png` cho Landing và `setting.png` cho Settings trong thư mục `Theme` cạnh file EXE. Tiêu đề dùng Fontin Small Caps nếu máy đã cài. Khi chọn file game, app lấy icon Windows từ file đó. [Fontin](https://www.exljbris.com/fontin.html) · [Album màn hình tải chính thức của PoE 2](https://pathofexile2.com/news/14762)
+Bấm **Background…** ở góc dưới để chọn một ảnh PNG làm nền, **Default background** để về mặc định. Mặc định app dùng `record.png` trong thư mục `Theme` cạnh file EXE nếu có, nếu không thì dùng banner có sẵn trong app. Tiêu đề dùng Fontin Small Caps nếu máy đã cài. Khi chọn file game, app lấy icon Windows từ file đó. [Fontin](https://www.exljbris.com/fontin.html) · [Album màn hình tải chính thức của PoE 2](https://pathofexile2.com/news/14762)
 
 ## 📋 Dùng thế nào
 
-1. Trong **Settings**, chọn **Path of Exile 2** hoặc **Path of Exile 1**. Khi chơi, bấm **Select game executable** và chọn file `.exe` của tiến trình game. Có thể tìm tại **Task Manager → Details → Open file location**. Bạn có thể thử TXT trước khi chọn game.
-2. Chọn combo mẫu hoặc **New combo**. Bấm **Trigger** rồi bấm nút muốn gán. Thêm phím ở cột **Action** và đặt thời gian chờ mỗi bước từ **0 đến 0,5 giây**. Bước thêm mới mặc định chờ 0,5 giây. Dùng **Up / Down** để đổi thứ tự, **Test with TXT** để thử bản nháp và **Save combo** để lưu rồi về Landing.
+1. Ở cột trái, chọn **Path of Exile 2** hoặc **Path of Exile 1**. Khi chơi, bấm **Select game executable** và chọn file `.exe` của tiến trình game. Có thể tìm tại **Task Manager → Details → Open file location**. Bạn có thể thử TXT trước khi chọn game.
+2. Chọn combo mẫu hoặc **New combo**. Bấm **Trigger** rồi bấm nút muốn gán. Thêm phím ở cột **Action** và đặt thời gian chờ mỗi bước từ **0 đến 0,5 giây**. Bước thêm mới mặc định chờ 0,5 giây. Dùng **Up / Down** để đổi thứ tự, **Test with TXT** để thử bản nháp và **Save combo** để lưu.
 3. Khi cửa sổ ghi nút mở, bấm phím, nút hông hoặc cuộn để gán. Dùng **Left click**, **Right click** và **Middle click** trong cửa sổ để gán ba nút chuột chính. Mục **Arm or pause** có nút **Use F9** để khôi phục phím mặc định. Với các nút riêng của chuột nhiều nút, có thể gán chúng thành phím F13–F24 trong phần mềm của hãng nếu chuột hỗ trợ.
-4. Sang cửa sổ đích, bấm **F9** rồi bấm nút kích hoạt. Có thể đổi F9 thành nút chuột ở **Arm or pause** trong Settings. Cửa sổ thử có **Open TXT** và **Save TXT as…** để giữ kết quả.
+4. Sang cửa sổ đích, bấm **F9** rồi bấm nút kích hoạt. Có thể đổi F9 ở nút **Arm or pause** trên dải trạng thái. Cửa sổ thử có **Open TXT** và **Save TXT as…** để giữ kết quả.
 5. **Enter** tự dừng combo để vào chat. **Alt+Tab** cũng hủy các bước đang chờ. Đóng chat hoặc quay lại game rồi bấm **F9** để bật lại. Nếu mở chat bằng cách khác, bấm nút tạm dừng trước.
 
 > Grinding Gear Games giới hạn mỗi lần gọi macro ở một hành động trong game. Dùng chuỗi tự động trong PoE có thể dẫn đến xử lý tài khoản. PoE Combo là dự án độc lập. [Quy định công cụ bên thứ ba](https://www.pathofexile.com/developer/docs)
@@ -73,6 +73,6 @@ cargo build --locked --release
 
 Bản dựng nằm ở `target/release/poe-combo.exe`. Dùng `cargo run --locked` để chạy bản phát triển.
 
-Luồng chọn màn hình nằm ở `src/app.rs`. Landing ở `src/landing.rs`, bộ chạy ở `src/combo.rs` và lớp cửa sổ Windows ở `src/windows_input.rs`. Có thể thêm tiện ích bằng mô-đun và trang riêng rồi nối vào Landing. [Thiết kế](docs/design.md) · [Giấy phép mã nguồn MIT](LICENSE)
+Trang chính nằm ở `src/app.rs`, bộ chạy ở `src/combo.rs`, lớp cửa sổ Windows ở `src/windows_input.rs` và icon khay ở `src/tray.rs`. Có thể thêm tiện ích bằng mô-đun riêng rồi nối vào trang chính. [Thiết kế](docs/design.md) · [Giấy phép mã nguồn MIT](LICENSE)
 
 Banner điện đá và phù văn là minh họa nguyên bản cho dự án. Tên game, icon và các hình chính thức thuộc Grinding Gear Games.

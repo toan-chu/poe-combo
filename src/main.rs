@@ -4,8 +4,8 @@ mod app;
 mod appearance;
 mod combo;
 mod icon;
-mod landing;
 mod settings;
+mod tray;
 mod txt;
 mod windows_input;
 
@@ -15,6 +15,7 @@ use windows_input::{EDITOR_TITLE, SingleInstance};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let instance = SingleInstance::acquire()?;
     let Some(_instance) = instance else {
+        windows_input::show_running_copy();
         return Ok(());
     };
     let options = eframe::NativeOptions {

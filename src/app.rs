@@ -1,11 +1,10 @@
 use crate::appearance::{self, Artwork, BACKGROUND, GOLD, MUTED};
 use crate::combo::{Button, Combo, Game, MAX_DELAY_MS, MAX_STEPS, Status, Step};
-use crate::landing;
 use crate::settings::Settings;
 use crate::txt::Txt;
 use crate::windows_input::{
     Capture, Controls, EDITOR_TITLE, InputWorker, Shared, TestScope, focused_own_window,
-    is_game_executable,
+    hide_window, is_game_executable, own_window,
 };
 use eframe::egui::{self, Align, Button as WidgetButton, Layout, RichText, TextEdit, vec2};
 use std::path::PathBuf;
@@ -90,7 +89,6 @@ impl Draft {
 }
 
 pub struct App {
-    page: Page,
     settings: Settings,
     game: Game,
     draft: Draft,
@@ -101,22 +99,6 @@ pub struct App {
     txt: Option<Txt>,
     icon_source: Option<PathBuf>,
     caption_styled: bool,
-}
-
-#[derive(PartialEq, Eq)]
-enum Page {
-    Landing,
-    Settings,
-}
-
-impl Page {
-    fn start(settings: &Settings) -> Self {
-        if settings.setup_complete {
-            Self::Landing
-        } else {
-            Self::Settings
-        }
-    }
 }
 
 impl App {
@@ -130,7 +112,6 @@ impl App {
             ),
         };
         let game = settings.active_game;
-        let page = Page::start(&settings);
         let draft = first_draft(&settings, game);
         let shared = Arc::new(Mutex::new(Controls::new(settings.clone())));
         let worker = match InputWorker::start(shared.clone(), ctx.clone()) {
@@ -141,7 +122,6 @@ impl App {
             }
         };
         Self {
-            page,
             settings,
             game,
             draft,
@@ -237,6 +217,10 @@ impl App {
                 let mut button = None;
                 ui.horizontal(|ui| {
                     for mouse in [Button::Mouse(1), Button::Mouse(2), Button::Mouse(3)] {
+                        // Arming with left click would swallow ordinary clicks in the game and TXT.
+                        if target == Capture::Toggle && mouse == Button::Mouse(1) {
+                            continue;
+                        }
                         if ui.button(mouse.label()).clicked() {
                             button = Some(mouse);
                         }
@@ -274,6 +258,30 @@ impl App {
         let mut control = self.shared.lock().expect("controls");
         control.session.pause(Status::Paused);
         control.game = game;
+    }
+
+    fn choose_background(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("Choose a background picture")
+            .add_filter("PNG picture", &["png"])
+            .pick_file()
+        else {
+            return;
+        };
+        self.set_background(Some(path));
+    }
+
+    fn set_background(&mut self, path: Option<PathBuf>) {
+        let mut settings = self.settings.clone();
+        settings.background = path;
+        if self.persist(settings) {
+            self.artwork = None;
+            self.message = if self.settings.background.is_some() {
+                "Background changed.".into()
+            } else {
+                "Default background restored.".into()
+            };
+        }
     }
 
     fn select_executable(&mut self) {
@@ -317,7 +325,6 @@ impl App {
             self.close_test();
             self.draft.source = Some(index);
             self.message = "Combo saved.".into();
-            self.page = Page::Landing;
             return true;
         }
         false
@@ -497,8 +504,11 @@ impl App {
             let mut movement = None;
             let mut remove = None;
             let total = self.draft.steps.len();
-            let action_width = (ui.available_width() - 310.0).max(105.0);
+            // Compact rows keep the action, its wait and its controls within one glance.
+            let action_width = 170.0;
+            let wait_width = 72.0;
             ui.horizontal(|ui| {
+                ui.add_space(26.0);
                 ui.allocate_ui_with_layout(
                     vec2(action_width, 23.0),
                     Layout::left_to_right(Align::Center),
@@ -508,11 +518,12 @@ impl App {
                     },
                 );
                 ui.allocate_ui_with_layout(
-                    vec2(108.0, 23.0),
+                    vec2(wait_width, 23.0),
                     Layout::left_to_right(Align::Center),
                     |ui| {
-                        ui.set_min_width(108.0);
-                        ui.label(RichText::new("Wait (0 to 0.5 s)").color(MUTED));
+                        ui.set_min_width(wait_width);
+                        ui.label(RichText::new("Wait (s)").color(MUTED))
+                            .on_hover_text("Wait before the step, from 0 to 0.5 seconds");
                     },
                 );
                 ui.label(RichText::new("Step controls").color(MUTED));
@@ -525,26 +536,32 @@ impl App {
                     for (index, step) in self.draft.steps.iter_mut().enumerate() {
                         ui.push_id(index, |ui| {
                             ui.horizontal(|ui| {
+                                ui.add_sized(
+                                    [18.0, 30.0],
+                                    egui::Label::new(
+                                        RichText::new(format!("{}.", index + 1)).color(MUTED),
+                                    ),
+                                );
                                 let description = step
                                     .button
                                     .map(Button::label)
                                     .unwrap_or_else(|| "Record an action".into());
                                 if ui
-                                    .add_sized([action_width, 36.0], WidgetButton::new(description))
+                                    .add_sized([action_width, 30.0], WidgetButton::new(description))
                                     .on_hover_text("Record action")
                                     .clicked()
                                 {
                                     record = Some(index);
                                 }
                                 ui.add_sized(
-                                    [108.0, 36.0],
+                                    [wait_width, 30.0],
                                     TextEdit::singleline(&mut step.delay).char_limit(8),
                                 )
                                 .on_hover_text("Wait before this step (0 to 0.5 seconds)");
                                 if ui
                                     .add_enabled(
                                         index > 0,
-                                        WidgetButton::new("Up").min_size(vec2(42.0, 34.0)),
+                                        WidgetButton::new("Up").min_size(vec2(40.0, 30.0)),
                                     )
                                     .on_hover_text("Move step up")
                                     .clicked()
@@ -554,7 +571,7 @@ impl App {
                                 if ui
                                     .add_enabled(
                                         index + 1 < total,
-                                        WidgetButton::new("Down").min_size(vec2(54.0, 34.0)),
+                                        WidgetButton::new("Down").min_size(vec2(52.0, 30.0)),
                                     )
                                     .on_hover_text("Move step down")
                                     .clicked()
@@ -562,7 +579,7 @@ impl App {
                                     movement = Some((index, index + 1));
                                 }
                                 if ui
-                                    .add(WidgetButton::new("Remove").min_size(vec2(69.0, 34.0)))
+                                    .add(WidgetButton::new("Remove").min_size(vec2(66.0, 30.0)))
                                     .on_hover_text("Remove step")
                                     .clicked()
                                 {
@@ -615,37 +632,81 @@ impl App {
         });
     }
 
-    fn footer(&mut self, ui: &mut egui::Ui) {
-        let (status, capturing) = {
+    /// Arm state, the last run and the arm/pause button, always in view.
+    fn status_bar(&mut self, ui: &mut egui::Ui) {
+        let (status, progress) = {
             let control = self.shared.lock().expect("controls");
-            (control.session.status, control.capture.is_some())
+            (control.session.status, control.session.progress.clone())
         };
-        ui.separator();
+        appearance::settings_panel()
+            .inner_margin(egui::Margin::symmetric(14, 8))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(status.label())
+                            .color(appearance::status_color(status))
+                            .strong(),
+                    );
+                    ui.separator();
+                    match progress.filter(|progress| progress.game == self.game) {
+                        Some(progress) => {
+                            let total = progress.steps.len();
+                            ui.label(RichText::new(&progress.name).strong());
+                            ui.add(
+                                egui::ProgressBar::new(progress.sent as f32 / total as f32)
+                                    .desired_width(150.0)
+                                    .fill(GOLD)
+                                    .text(format!("{} / {total} sent", progress.sent)),
+                            );
+                            if progress.canceled && progress.sent < total {
+                                ui.label(RichText::new("rest canceled").color(MUTED));
+                            }
+                        }
+                        None => {
+                            ui.label(RichText::new("No combo run yet").color(MUTED));
+                        }
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui
+                            .button(self.settings.toggle.label())
+                            .on_hover_text("Record arm or pause button")
+                            .clicked()
+                        {
+                            self.begin_capture(Capture::Toggle);
+                        }
+                        ui.label(RichText::new("Arm or pause").color(MUTED));
+                    });
+                });
+            });
+    }
+
+    fn footer(&mut self, ui: &mut egui::Ui) {
+        let capturing = self.shared.lock().expect("controls").capture.is_some();
         ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(status.label())
-                    .color(appearance::status_color(status))
-                    .strong(),
-            );
+            let hint = if capturing {
+                "Recording an input. Esc cancels."
+            } else if self.message.is_empty() {
+                "Arm inside the game or TXT window. Enter pauses for chat."
+            } else {
+                &self.message
+            };
+            ui.label(RichText::new(hint).color(appearance::TEXT));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui
-                    .button(self.settings.toggle.label())
-                    .on_hover_text("Record arm or pause button")
+                    .add_enabled(
+                        self.settings.background.is_some(),
+                        WidgetButton::new("Default background"),
+                    )
                     .clicked()
                 {
-                    self.begin_capture(Capture::Toggle);
+                    self.set_background(None);
                 }
-                ui.label(RichText::new("Arm or pause").color(MUTED));
+                if ui.button("Background…").clicked() {
+                    self.choose_background();
+                }
             });
         });
-        let hint = if capturing {
-            "Recording an input. Esc cancels."
-        } else if self.message.is_empty() {
-            "Arm inside the game or TXT window. Enter pauses for chat."
-        } else {
-            &self.message
-        };
-        ui.label(RichText::new(hint).color(MUTED).size(12.0));
     }
 }
 
@@ -656,6 +717,13 @@ impl eframe::App for App {
         {
             crate::icon::style_caption(window.handle);
             self.caption_styled = true;
+        }
+        let tray_ready = self.shared.lock().expect("controls").tray_ready;
+        if tray_ready
+            && ctx.input(|input| input.viewport().minimized) == Some(true)
+            && let Some(window) = own_window(EDITOR_TITLE)
+        {
+            hide_window(window);
         }
         let captured = self.shared.lock().expect("controls").picked.take();
         if let Some((where_to, button)) = captured {
@@ -681,55 +749,22 @@ impl App {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(BACKGROUND))
             .show(ui, |ui| {
-                let editing = self.page == Page::Settings;
-                let artwork = self.artwork.get_or_insert_with(|| Artwork::load(ui.ctx()));
-                artwork.banner(ui, editing);
-                if editing {
-                    artwork.settings_background(ui);
-                }
-                egui::Frame::new().inner_margin(20).show(ui, |ui| {
-                    if !editing {
-                        let (status, progress) = {
-                            let controls = self.shared.lock().expect("controls");
-                            (controls.session.status, controls.session.progress.clone())
-                        };
-                        match landing::show(
-                            ui,
-                            &self.settings,
-                            status,
-                            progress.as_ref(),
-                            self.worker.is_some(),
-                        ) {
-                            Some(landing::Action::Settings) => {
-                                self.page = Page::Settings;
-                                self.message.clear();
-                            }
-                            Some(landing::Action::Test) => self.open_test(None),
-                            None => {}
-                        }
-                        return;
+                if self.artwork.is_none() {
+                    let (artwork, problem) =
+                        Artwork::load(ui.ctx(), self.settings.background.as_deref());
+                    if let Some(problem) = problem {
+                        self.message = problem;
                     }
-                    let first_setup = !self.settings.setup_complete;
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(if first_setup {
-                                "First setup"
-                            } else {
-                                "Combo configuration"
-                            })
-                            .strong(),
-                        );
-                        if !first_setup {
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if ui.button("Back to Landing").clicked() {
-                                    self.close_test();
-                                    self.page = Page::Landing;
-                                }
-                            });
-                        }
-                    });
-                    ui.add_space(4.0);
-                    let height = (ui.available_height() - 65.0).max(330.0);
+                    self.artwork = Some(artwork);
+                }
+                if let Some(artwork) = &self.artwork {
+                    artwork.backdrop(ui);
+                    artwork.banner(ui);
+                }
+                egui::Frame::new().inner_margin(16).show(ui, |ui| {
+                    self.status_bar(ui);
+                    ui.add_space(8.0);
+                    let height = (ui.available_height() - 40.0).max(300.0);
                     ui.horizontal_top(|ui| {
                         ui.allocate_ui_with_layout(
                             vec2(237.0, height),
@@ -750,7 +785,7 @@ impl App {
                             },
                         );
                     });
-                    ui.add_space(9.0);
+                    ui.add_space(8.0);
                     self.footer(ui);
                 });
             });
@@ -787,7 +822,6 @@ mod tests {
         };
         let game = settings.active_game;
         App {
-            page: Page::start(&settings),
             draft: first_draft(&settings, game),
             shared: Arc::new(Mutex::new(Controls::new(settings.clone()))),
             settings,
@@ -819,9 +853,9 @@ mod tests {
     }
 
     #[test]
-    fn startup_renders_settings_first_and_landing_for_saved_profiles() {
+    fn one_page_shows_editor_status_and_copyright_for_new_and_saved_profiles() {
         let ctx = egui::Context::default();
-        for (setup_complete, expected_label) in [(false, "First setup"), (true, "Combo progress")] {
+        for setup_complete in [false, true] {
             let mut app = test_app(&ctx, setup_complete);
             let mut output = ctx.run_ui(
                 egui::RawInput {
@@ -834,13 +868,21 @@ mod tests {
                 |ui| app.draw(ui),
             );
             output.textures_delta.clear();
-            assert!(
-                output.shapes.iter().any(|item| match &item.shape {
-                    egui::Shape::Text(text) => text.galley.job.text == expected_label,
-                    _ => false,
-                }),
-                "The offscreen frame did not show {expected_label}"
-            );
+            for expected in [
+                "Combo editor",
+                "No combo run yet",
+                "Arm or pause",
+                "Background…",
+                appearance::COPYRIGHT,
+            ] {
+                assert!(
+                    output.shapes.iter().any(|item| match &item.shape {
+                        egui::Shape::Text(text) => text.galley.job.text == expected,
+                        _ => false,
+                    }),
+                    "The offscreen frame did not show {expected}"
+                );
+            }
         }
     }
 
@@ -894,5 +936,75 @@ mod tests {
         }
         assert_eq!(app.draft.steps[0].button, Some(Button::Mouse(2)));
         assert!(app.shared.lock().unwrap().capture.is_none());
+    }
+
+    #[test]
+    fn switching_game_moves_the_input_worker_with_the_page() {
+        let ctx = egui::Context::default();
+        let mut app = test_app(&ctx, true);
+        app.switch_game(Game::Poe1);
+        assert_eq!(app.game, Game::Poe1);
+        assert_eq!(app.shared.lock().unwrap().game, Game::Poe1);
+    }
+
+    #[test]
+    fn a_missing_background_falls_back_and_says_why() {
+        let ctx = egui::Context::default();
+        let mut app = test_app(&ctx, true);
+        app.settings.background = Some(PathBuf::from("missing-background.png"));
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    vec2(800.0, 585.0),
+                )),
+                ..Default::default()
+            },
+            |ui| app.draw(ui),
+        );
+        output.textures_delta.clear();
+        assert!(
+            app.message
+                .starts_with("Could not open the background picture")
+        );
+        assert!(app.artwork.is_some());
+    }
+
+    #[test]
+    fn arm_pause_dialog_does_not_offer_left_click() {
+        let ctx = egui::Context::default();
+        let mut app = test_app(&ctx, false);
+        let texts = |app: &mut App, capture| {
+            app.shared.lock().unwrap().capture =
+                Some((capture, crate::combo::WindowId { handle: 1, pid: 2 }));
+            let mut texts = Vec::new();
+            for _ in 0..2 {
+                let mut frame = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            vec2(800.0, 585.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| app.draw(ui),
+                );
+                frame.textures_delta.clear();
+                texts = frame
+                    .shapes
+                    .into_iter()
+                    .filter_map(|item| match item.shape {
+                        egui::Shape::Text(text) => Some(text.galley.job.text.clone()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+            }
+            texts
+        };
+        let toggle = texts(&mut app, Capture::Toggle);
+        assert!(toggle.iter().any(|text| text == "Right click"));
+        assert!(!toggle.iter().any(|text| text == "Left click"));
+        let step = texts(&mut app, Capture::Step(0));
+        assert!(step.iter().any(|text| text == "Left click"));
     }
 }
