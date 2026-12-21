@@ -1,0 +1,34 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+mod appearance;
+mod combo;
+mod icon;
+mod landing;
+mod settings;
+mod txt;
+mod windows_input;
+
+use eframe::egui;
+use windows_input::{EDITOR_TITLE, SingleInstance};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let instance = SingleInstance::acquire()?;
+    let Some(_instance) = instance else {
+        return Ok(());
+    };
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title(EDITOR_TITLE)
+            .with_icon(icon::fallback())
+            .with_inner_size([1040.0, 710.0])
+            .with_min_inner_size([800.0, 585.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        EDITOR_TITLE,
+        options,
+        Box::new(|cc| Ok(Box::new(app::App::new(&cc.egui_ctx)))),
+    )?;
+    Ok(())
+}

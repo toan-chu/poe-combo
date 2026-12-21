@@ -1,0 +1,7 @@
+/target/
+/dist/
+/Theme/
+/docs/landing.png
+/docs/setting.png
+/docs/shots/local-*.png
+/.env

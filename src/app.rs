@@ -1,0 +1,767 @@
+use crate::appearance::{self, Artwork, BACKGROUND, GOLD, MUTED};
+use crate::combo::{Button, Combo, Game, MAX_DELAY_MS, MAX_STEPS, Status, Step};
+use crate::landing;
+use crate::settings::Settings;
+use crate::txt::Txt;
+use crate::windows_input::{
+    Capture, Controls, EDITOR_TITLE, InputWorker, Shared, TestScope, focused_own_window,
+    is_game_executable,
+};
+use eframe::egui::{self, Align, Button as WidgetButton, Layout, RichText, TextEdit, vec2};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+struct StepEdit {
+    button: Option<Button>,
+    delay: String,
+}
+
+struct Draft {
+    source: Option<usize>,
+    name: String,
+    trigger: Option<Button>,
+    keep_original: bool,
+    steps: Vec<StepEdit>,
+}
+
+impl Draft {
+    fn new() -> Self {
+        Self {
+            source: None,
+            name: String::new(),
+            trigger: None,
+            keep_original: false,
+            steps: vec![StepEdit {
+                button: None,
+                delay: "0".into(),
+            }],
+        }
+    }
+
+    fn from_saved(index: usize, combo: &Combo) -> Self {
+        Self {
+            source: Some(index),
+            name: combo.name.clone(),
+            trigger: Some(combo.trigger),
+            keep_original: combo.keep_original,
+            steps: combo
+                .steps
+                .iter()
+                .map(|step| StepEdit {
+                    button: Some(step.button),
+                    delay: (f64::from(step.delay_ms) / 1000.0).to_string(),
+                })
+                .collect(),
+        }
+    }
+
+    fn as_combo(&self, game: Game) -> Result<Combo, &'static str> {
+        let trigger = self.trigger.ok_or("Record a trigger for this combo.")?;
+        if self.name.trim().is_empty() {
+            return Err("Give this combo a name.");
+        }
+        if self.steps.is_empty() {
+            return Err("Add at least one action.");
+        }
+        let mut steps = Vec::new();
+        for step in &self.steps {
+            let button = step.button.ok_or("Record an action for each step.")?;
+            let seconds = step
+                .delay
+                .trim()
+                .replace(',', ".")
+                .parse::<f64>()
+                .map_err(|_| "Enter a wait between 0 and 60 seconds.")?;
+            if !(0.0..=f64::from(MAX_DELAY_MS) / 1000.0).contains(&seconds) {
+                return Err("Enter a wait between 0 and 60 seconds.");
+            }
+            steps.push(Step {
+                button,
+                delay_ms: (seconds * 1000.0).round() as u32,
+            });
+        }
+        Ok(Combo {
+            name: self.name.trim().into(),
+            game,
+            trigger,
+            keep_original: self.keep_original,
+            steps,
+        })
+    }
+}
+
+pub struct App {
+    page: Page,
+    settings: Settings,
+    game: Game,
+    draft: Draft,
+    shared: Shared,
+    worker: Option<InputWorker>,
+    artwork: Artwork,
+    message: String,
+    txt: Option<Txt>,
+    icon_source: Option<PathBuf>,
+    caption_styled: bool,
+}
+
+#[derive(PartialEq, Eq)]
+enum Page {
+    Landing,
+    Settings,
+}
+
+impl Page {
+    fn start(settings: &Settings) -> Self {
+        if settings.setup_complete {
+            Self::Landing
+        } else {
+            Self::Settings
+        }
+    }
+}
+
+impl App {
+    pub fn new(ctx: &egui::Context) -> Self {
+        let (settings, mut message) = match Settings::load() {
+            Ok(settings) => (settings, String::new()),
+            Err(error) => (
+                Settings::default(),
+                format!("Could not load settings: {error}"),
+            ),
+        };
+        let game = settings.active_game;
+        let page = Page::start(&settings);
+        let draft = first_draft(&settings, game);
+        let shared = Arc::new(Mutex::new(Controls::new(settings.clone())));
+        let worker = match InputWorker::start(shared.clone(), ctx.clone()) {
+            Ok(worker) => Some(worker),
+            Err(error) => {
+                message = format!("Windows input is unavailable: {error}");
+                None
+            }
+        };
+        Self {
+            page,
+            settings,
+            game,
+            draft,
+            shared,
+            worker,
+            artwork: Artwork::load(ctx),
+            message,
+            txt: None,
+            icon_source: None,
+            caption_styled: false,
+        }
+    }
+
+    fn persist(&mut self, settings: Settings) -> bool {
+        if !settings.validate() {
+            self.message =
+                "Use a different trigger for each combo and for the arm/pause button.".into();
+            return false;
+        }
+        match settings.save() {
+            Ok(()) => {
+                self.settings = settings;
+                let mut control = self.shared.lock().expect("controls");
+                control.settings = self.settings.clone();
+                control.session.pause(Status::Paused);
+                true
+            }
+            Err(error) => {
+                self.message = format!("Could not write settings: {error}");
+                false
+            }
+        }
+    }
+
+    fn begin_capture(&mut self, capture: Capture) {
+        if self.worker.is_none() {
+            self.message =
+                "Windows input is unavailable. Close and reopen the app to retry.".into();
+            return;
+        }
+        let Some(editor) = focused_own_window(EDITOR_TITLE) else {
+            return;
+        };
+        let mut control = self.shared.lock().expect("controls");
+        control.session.pause(Status::Paused);
+        control.capture = Some((capture, editor));
+        self.message.clear();
+    }
+
+    fn apply_capture(&mut self, capture: Capture, button: Button) {
+        match capture {
+            Capture::Trigger => {
+                self.draft.trigger = Some(button);
+                self.draft.keep_original = matches!(button, Button::Mouse(1..=3 | 6..=9));
+            }
+            Capture::Step(index) => {
+                if let Some(step) = self.draft.steps.get_mut(index) {
+                    step.button = Some(button);
+                }
+            }
+            Capture::Toggle => {
+                let mut settings = self.settings.clone();
+                settings.toggle = button;
+                if self.persist(settings) {
+                    self.message = format!("Arm/pause button set to {}.", button.label());
+                }
+            }
+        }
+    }
+
+    fn switch_game(&mut self, game: Game) {
+        if game == self.game {
+            return;
+        }
+        self.close_test();
+        self.game = game;
+        self.draft = first_draft(&self.settings, game);
+        let mut control = self.shared.lock().expect("controls");
+        control.session.pause(Status::Paused);
+        control.game = game;
+    }
+
+    fn select_executable(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("Select the running Path of Exile executable")
+            .add_filter("Windows application", &["exe"])
+            .pick_file()
+        else {
+            return;
+        };
+        if !is_game_executable(&path) {
+            self.message = "Choose the Path of Exile game executable.".into();
+            return;
+        }
+        let mut settings = self.settings.clone();
+        settings.set_game_path(self.game, path);
+        if self.persist(settings) {
+            self.message = "Game selected. Focus its window before arming.".into();
+        }
+    }
+
+    fn save_draft(&mut self) -> bool {
+        let combo = match self.draft.as_combo(self.game) {
+            Ok(combo) => combo,
+            Err(message) => {
+                self.message = message.into();
+                return false;
+            }
+        };
+        let mut settings = self.settings.clone();
+        settings.active_game = self.game;
+        settings.setup_complete = true;
+        let index = if let Some(index) = self.draft.source {
+            settings.combos[index] = combo;
+            index
+        } else {
+            settings.combos.push(combo);
+            settings.combos.len() - 1
+        };
+        if self.persist(settings) {
+            self.close_test();
+            self.draft.source = Some(index);
+            self.message = "Combo saved.".into();
+            self.page = Page::Landing;
+            return true;
+        }
+        false
+    }
+
+    fn open_test(&mut self, draft: Option<Combo>) {
+        self.txt.get_or_insert_with(Txt::default);
+        let mut control = self.shared.lock().expect("controls");
+        control.session.pause(Status::Paused);
+        control.test = Some(TestScope {
+            window: None,
+            draft,
+        });
+    }
+
+    fn close_test(&mut self) {
+        if self.txt.take().is_some() {
+            let mut control = self.shared.lock().expect("controls");
+            if control.session.armed() {
+                control.session.pause(Status::Paused);
+            }
+            control.test = None;
+        }
+    }
+
+    fn test_draft(&mut self) {
+        match self.draft.as_combo(self.game) {
+            Ok(combo) if combo.trigger != self.settings.toggle => self.open_test(Some(combo)),
+            Ok(_) => self.message = "Choose a trigger other than the arm/pause button.".into(),
+            Err(message) => self.message = message.into(),
+        }
+    }
+
+    fn remove_combo(&mut self) {
+        if let Some(index) = self.draft.source {
+            let mut settings = self.settings.clone();
+            settings.combos.remove(index);
+            if self.persist(settings) {
+                self.draft = first_draft(&self.settings, self.game);
+                self.message = "Combo removed.".into();
+            }
+        }
+    }
+
+    fn library(&mut self, ui: &mut egui::Ui, height: f32) {
+        appearance::panel().show(ui, |ui| {
+            ui.set_min_size(vec2(207.0, height - 28.0));
+            ui.set_max_width(207.0);
+            ui.label(RichText::new("Game").color(MUTED));
+            for game in [Game::Poe2, Game::Poe1] {
+                if ui
+                    .add_sized(
+                        [207.0, 32.0],
+                        WidgetButton::selectable(self.game == game, game.label()),
+                    )
+                    .clicked()
+                {
+                    self.switch_game(game);
+                }
+            }
+            ui.add_space(5.0);
+            if ui
+                .add_sized([207.0, 30.0], WidgetButton::new("Select game executable"))
+                .clicked()
+            {
+                self.select_executable();
+            }
+            let client = self.settings.game_path(self.game);
+            let name = client
+                .and_then(|path| path.file_name())
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "No game selected".into());
+            let response =
+                ui.add(egui::Label::new(RichText::new(name).color(MUTED).size(12.0)).truncate());
+            if let Some(path) = client {
+                response.on_hover_text(path.display().to_string());
+            }
+            ui.add_space(7.0);
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Combos").strong());
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.button("+ New combo").clicked() {
+                        self.draft = Draft::new();
+                        self.message.clear();
+                    }
+                });
+            });
+            ui.add_space(6.0);
+            egui::ScrollArea::vertical()
+                .id_salt("combos")
+                .max_height((height - 182.0).max(30.0))
+                .show(ui, |ui| {
+                    for (index, combo) in self
+                        .settings
+                        .combos
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, combo)| combo.game == self.game)
+                    {
+                        let selected = self.draft.source == Some(index);
+                        let entry = ui.add_sized(
+                            [207.0, 34.0],
+                            WidgetButton::selectable(
+                                selected,
+                                format!("{}    {}", combo.name, combo.trigger.label()),
+                            ),
+                        );
+                        if entry.clicked() {
+                            self.draft = Draft::from_saved(index, combo);
+                            self.message.clear();
+                        }
+                    }
+                });
+        });
+    }
+
+    fn editor(&mut self, ui: &mut egui::Ui, height: f32) {
+        let editor_width = ui.available_width();
+        appearance::panel().show(ui, |ui| {
+            ui.set_min_size(vec2(editor_width - 28.0, height - 28.0));
+            let footer_top = ui.cursor().top() + height - 82.0;
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Combo editor")
+                        .font(appearance::heading(25.0))
+                        .color(GOLD),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui
+                        .add_enabled(
+                            self.draft.source.is_some(),
+                            WidgetButton::new("Remove combo"),
+                        )
+                        .clicked()
+                    {
+                        self.remove_combo();
+                    }
+                });
+            });
+            ui.add_space(8.0);
+            ui.horizontal_top(|ui| {
+                let name_width = (ui.available_width() - 162.0).max(70.0);
+                ui.vertical(|ui| {
+                    ui.label(RichText::new("Name").color(MUTED));
+                    ui.add_sized(
+                        [name_width, 31.0],
+                        TextEdit::singleline(&mut self.draft.name)
+                            .hint_text("Combo name")
+                            .char_limit(64),
+                    );
+                });
+                ui.vertical(|ui| {
+                    ui.label(RichText::new("Trigger").color(MUTED));
+                    let label = self
+                        .draft
+                        .trigger
+                        .map(Button::label)
+                        .unwrap_or_else(|| "Record a button".into());
+                    if ui
+                        .add_sized([150.0, 31.0], WidgetButton::new(label))
+                        .on_hover_text("Record combo trigger")
+                        .clicked()
+                    {
+                        self.begin_capture(Capture::Trigger);
+                    }
+                });
+            });
+            ui.add_space(4.0);
+            ui.checkbox(
+                &mut self.draft.keep_original,
+                "Keep the trigger’s original action",
+            );
+            ui.add_space(8.0);
+            ui.separator();
+            let mut record = None;
+            let mut movement = None;
+            let mut remove = None;
+            let total = self.draft.steps.len();
+            let action_width = (ui.available_width() - 310.0).max(105.0);
+            ui.horizontal(|ui| {
+                ui.allocate_ui_with_layout(
+                    vec2(action_width, 23.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.set_min_width(action_width);
+                        ui.label(RichText::new("Action").color(MUTED));
+                    },
+                );
+                ui.allocate_ui_with_layout(
+                    vec2(108.0, 23.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.set_min_width(108.0);
+                        ui.label(RichText::new("Wait before (s)").color(MUTED));
+                    },
+                );
+                ui.label(RichText::new("Step controls").color(MUTED));
+            });
+            let rows_height = (footer_top - ui.cursor().top() - 12.0).max(35.0);
+            egui::ScrollArea::vertical()
+                .id_salt("steps")
+                .max_height(rows_height)
+                .show(ui, |ui| {
+                    for (index, step) in self.draft.steps.iter_mut().enumerate() {
+                        ui.push_id(index, |ui| {
+                            ui.horizontal(|ui| {
+                                let description = step
+                                    .button
+                                    .map(Button::label)
+                                    .unwrap_or_else(|| "Record an action".into());
+                                if ui
+                                    .add_sized([action_width, 36.0], WidgetButton::new(description))
+                                    .on_hover_text("Record action")
+                                    .clicked()
+                                {
+                                    record = Some(index);
+                                }
+                                ui.add_sized(
+                                    [108.0, 36.0],
+                                    TextEdit::singleline(&mut step.delay).char_limit(8),
+                                )
+                                .on_hover_text("Wait before this step, in seconds");
+                                if ui
+                                    .add_enabled(
+                                        index > 0,
+                                        WidgetButton::new("Up").min_size(vec2(42.0, 34.0)),
+                                    )
+                                    .on_hover_text("Move step up")
+                                    .clicked()
+                                {
+                                    movement = Some((index, index - 1));
+                                }
+                                if ui
+                                    .add_enabled(
+                                        index + 1 < total,
+                                        WidgetButton::new("Down").min_size(vec2(54.0, 34.0)),
+                                    )
+                                    .on_hover_text("Move step down")
+                                    .clicked()
+                                {
+                                    movement = Some((index, index + 1));
+                                }
+                                if ui
+                                    .add(WidgetButton::new("Remove").min_size(vec2(69.0, 34.0)))
+                                    .on_hover_text("Remove step")
+                                    .clicked()
+                                {
+                                    remove = Some(index);
+                                }
+                            });
+                        });
+                    }
+                });
+            if let Some(index) = record {
+                self.begin_capture(Capture::Step(index));
+            }
+            if let Some((from, to)) = movement {
+                self.draft.steps.swap(from, to);
+            }
+            if let Some(index) = remove {
+                self.draft.steps.remove(index);
+            }
+
+            ui.add_space((footer_top - ui.cursor().top()).max(3.0));
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(
+                        self.draft.steps.len() < MAX_STEPS,
+                        WidgetButton::new("+ Add step").min_size(vec2(100.0, 36.0)),
+                    )
+                    .clicked()
+                {
+                    self.draft.steps.push(StepEdit {
+                        button: None,
+                        delay: "0.5".into(),
+                    });
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.add(appearance::primary("Save combo")).clicked() {
+                        self.save_draft();
+                    }
+                    if ui
+                        .add_enabled(
+                            self.worker.is_some(),
+                            WidgetButton::new("Test with TXT").min_size(vec2(120.0, 36.0)),
+                        )
+                        .clicked()
+                    {
+                        self.test_draft();
+                    }
+                });
+            });
+        });
+    }
+
+    fn footer(&mut self, ui: &mut egui::Ui) {
+        let (status, capturing) = {
+            let control = self.shared.lock().expect("controls");
+            (control.session.status, control.capture.is_some())
+        };
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(status.label())
+                    .color(appearance::status_color(status))
+                    .strong(),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui
+                    .button(self.settings.toggle.label())
+                    .on_hover_text("Record arm or pause button")
+                    .clicked()
+                {
+                    self.begin_capture(Capture::Toggle);
+                }
+                ui.label(RichText::new("Arm or pause").color(MUTED));
+            });
+        });
+        let hint = if capturing {
+            "Press a mouse button or key. Esc cancels."
+        } else if self.message.is_empty() {
+            "Arm inside the game or TXT window. Enter pauses for chat."
+        } else {
+            &self.message
+        };
+        ui.label(RichText::new(hint).color(MUTED).size(12.0));
+    }
+}
+
+impl eframe::App for App {
+    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        if !self.caption_styled
+            && let Some(window) = focused_own_window(EDITOR_TITLE)
+        {
+            crate::icon::style_caption(window.handle);
+            self.caption_styled = true;
+        }
+        let captured = self.shared.lock().expect("controls").picked.take();
+        if let Some((where_to, button)) = captured {
+            self.apply_capture(where_to, button);
+        }
+        let source = self.settings.game_path(self.game);
+        if self.icon_source.as_deref() != source {
+            let icon = source
+                .and_then(crate::icon::from_executable)
+                .unwrap_or_else(crate::icon::fallback);
+            self.icon_source = source.map(ToOwned::to_owned);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Icon(Some(Arc::new(icon))));
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        self.draw(ui);
+    }
+}
+
+impl App {
+    fn draw(&mut self, ui: &mut egui::Ui) {
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(BACKGROUND))
+            .show(ui, |ui| {
+                let editing = self.page == Page::Settings;
+                self.artwork.banner(ui, editing);
+                egui::Frame::new().inner_margin(20).show(ui, |ui| {
+                    if !editing {
+                        let (status, progress) = {
+                            let controls = self.shared.lock().expect("controls");
+                            (controls.session.status, controls.session.progress.clone())
+                        };
+                        match landing::show(
+                            ui,
+                            &self.settings,
+                            status,
+                            progress.as_ref(),
+                            self.worker.is_some(),
+                        ) {
+                            Some(landing::Action::Settings) => {
+                                self.page = Page::Settings;
+                                self.message.clear();
+                            }
+                            Some(landing::Action::Test) => self.open_test(None),
+                            None => {}
+                        }
+                        return;
+                    }
+                    let first_setup = !self.settings.setup_complete;
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(if first_setup {
+                                "First setup"
+                            } else {
+                                "Combo configuration"
+                            })
+                            .strong(),
+                        );
+                        if !first_setup {
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if ui.button("Back to Landing").clicked() {
+                                    self.close_test();
+                                    self.page = Page::Landing;
+                                }
+                            });
+                        }
+                    });
+                    ui.add_space(4.0);
+                    let height = (ui.available_height() - 65.0).max(330.0);
+                    ui.horizontal_top(|ui| {
+                        ui.allocate_ui_with_layout(
+                            vec2(237.0, height),
+                            Layout::top_down(Align::Min),
+                            |ui| {
+                                ui.set_width(237.0);
+                                self.library(ui, height);
+                            },
+                        );
+                        ui.add_space(8.0);
+                        let width = ui.available_width().max(410.0);
+                        ui.allocate_ui_with_layout(
+                            vec2(width, height),
+                            Layout::top_down(Align::Min),
+                            |ui| {
+                                ui.set_width(width);
+                                self.editor(ui, height);
+                            },
+                        );
+                    });
+                    ui.add_space(9.0);
+                    self.footer(ui);
+                });
+            });
+
+        let open = self
+            .txt
+            .as_mut()
+            .is_some_and(|txt| txt.show(ui.ctx(), &self.shared, &self.settings.toggle.label()));
+        if !open {
+            self.close_test();
+        }
+    }
+}
+
+fn first_draft(settings: &Settings, game: Game) -> Draft {
+    settings
+        .combos
+        .iter()
+        .enumerate()
+        .find(|(_, combo)| combo.game == game)
+        .map_or_else(Draft::new, |(index, combo)| Draft::from_saved(index, combo))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn startup_renders_settings_first_and_landing_for_saved_profiles() {
+        let ctx = egui::Context::default();
+        for (setup_complete, expected_label) in [(false, "First setup"), (true, "Combo progress")] {
+            let settings = Settings {
+                setup_complete,
+                ..Settings::default()
+            };
+            let game = settings.active_game;
+            let mut app = App {
+                page: Page::start(&settings),
+                draft: first_draft(&settings, game),
+                shared: Arc::new(Mutex::new(Controls::new(settings.clone()))),
+                settings,
+                game,
+                worker: None,
+                artwork: Artwork::load(&ctx),
+                message: String::new(),
+                txt: None,
+                icon_source: None,
+                caption_styled: false,
+            };
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        vec2(800.0, 585.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| app.draw(ui),
+            );
+            output.textures_delta.clear();
+            assert!(
+                output.shapes.iter().any(|item| match &item.shape {
+                    egui::Shape::Text(text) => text.galley.job.text == expected_label,
+                    _ => false,
+                }),
+                "The offscreen frame did not show {expected_label}"
+            );
+        }
+    }
+}
