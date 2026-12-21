@@ -1,4 +1,4 @@
-use crate::combo::{Button, Combo, Game, Step};
+use crate::combo::{Button, Combo, Game, MAX_DELAY_MS, Step};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
@@ -37,7 +37,7 @@ impl Default for Settings {
                     },
                     Step {
                         button: Button::Key(b'E' as u16),
-                        delay_ms: 500,
+                        delay_ms: MAX_DELAY_MS,
                     },
                 ],
             }],
@@ -72,19 +72,24 @@ impl Settings {
 
     pub fn load() -> io::Result<Self> {
         match fs::read(settings_file()?) {
-            Ok(bytes) => {
-                let loaded: Self = serde_json::from_slice(&bytes)?;
-                if loaded.validate() {
-                    Ok(loaded)
-                } else {
-                    Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "Invalid saved bindings",
-                    ))
-                }
-            }
+            Ok(bytes) => Self::from_saved(&bytes),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
             Err(error) => Err(error),
+        }
+    }
+
+    fn from_saved(bytes: &[u8]) -> io::Result<Self> {
+        let mut loaded: Self = serde_json::from_slice(bytes)?;
+        for step in loaded.combos.iter_mut().flat_map(|combo| &mut combo.steps) {
+            step.delay_ms = step.delay_ms.min(MAX_DELAY_MS);
+        }
+        if loaded.validate() {
+            Ok(loaded)
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Invalid saved bindings",
+            ))
         }
     }
 
@@ -126,5 +131,16 @@ mod tests {
         assert!(settings.validate());
         settings.toggle = settings.combos[1].trigger;
         assert!(!settings.validate());
+    }
+
+    #[test]
+    fn older_waits_are_capped_and_short_waits_are_preserved() {
+        let mut saved = Settings::default();
+        saved.combos[0].steps[0].delay_ms = 125;
+        saved.combos[0].steps[1].delay_ms = 15_000;
+        assert!(!saved.validate());
+        let loaded = Settings::from_saved(&serde_json::to_vec(&saved).unwrap()).unwrap();
+        assert_eq!(loaded.combos[0].steps[0].delay_ms, 125);
+        assert_eq!(loaded.combos[0].steps[1].delay_ms, 500);
     }
 }

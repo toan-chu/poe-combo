@@ -10,7 +10,7 @@ App Windows cho người chơi cần điều khiển bằng một tay hoặc b�
 
 1. Lần đầu mở Settings để chọn Path of Exile 2 hoặc Path of Exile 1 và cấu hình combo. Mỗi game có thể lưu nhiều combo với các nút kích hoạt riêng.
 2. Chọn **Ghi nhận nút** rồi bấm nút chuột hoặc phím muốn dùng. App hiện tên tín hiệu nhận được.
-3. Thêm và sắp xếp các bước. Mỗi dòng có nút cần bấm và thời gian chờ tính từ bước trước. Ví dụ, Mouse 6 trên chuột phát tín hiệu F13, app bấm Q ngay, chờ 0,5 giây rồi bấm E.
+3. Thêm và sắp xếp các bước. Mỗi dòng có nút cần bấm và thời gian chờ từ 0 đến 0,5 giây tính từ bước trước. Bước thêm mới mặc định chờ 0,5 giây. Khi mở cấu hình cũ, mọi độ trễ dài hơn được đưa về 0,5 giây.
 4. **Save combo** lưu cấu hình và đưa về Landing. Lần sau app mở thẳng Landing và hiển thị game, danh sách combo, trạng thái và tiến độ gần nhất. **Settings** mở lại trình chỉnh sửa. Có thể thử bản nháp trong cửa sổ TXT trước khi lưu.
 5. Mỗi lần bấm chạy tối đa một chuỗi. Trong lúc chuỗi đang chạy, app bỏ qua các lần bấm kích hoạt tiếp theo. Dừng chuỗi sẽ bỏ các bước đang đợi.
 

@@ -71,10 +71,9 @@ impl Draft {
                 .trim()
                 .replace(',', ".")
                 .parse::<f64>()
-                .map_err(|_| "Enter a wait between 0 and 60 seconds.")?;
-            if !(0.0..=f64::from(MAX_DELAY_MS) / 1000.0).contains(&seconds) {
-                return Err("Enter a wait between 0 and 60 seconds.");
-            }
+                .ok()
+                .filter(|seconds| (0.0..=f64::from(MAX_DELAY_MS) / 1000.0).contains(seconds))
+                .ok_or("Enter a wait from 0 to 0.5 seconds.")?;
             steps.push(Step {
                 button,
                 delay_ms: (seconds * 1000.0).round() as u32,
@@ -460,7 +459,7 @@ impl App {
                     Layout::left_to_right(Align::Center),
                     |ui| {
                         ui.set_min_width(108.0);
-                        ui.label(RichText::new("Wait before (s)").color(MUTED));
+                        ui.label(RichText::new("Wait (0 to 0.5 s)").color(MUTED));
                     },
                 );
                 ui.label(RichText::new("Step controls").color(MUTED));
@@ -488,7 +487,7 @@ impl App {
                                     [108.0, 36.0],
                                     TextEdit::singleline(&mut step.delay).char_limit(8),
                                 )
-                                .on_hover_text("Wait before this step, in seconds");
+                                .on_hover_text("Wait before this step (0 to 0.5 seconds)");
                                 if ui
                                     .add_enabled(
                                         index > 0,
@@ -542,7 +541,7 @@ impl App {
                 {
                     self.draft.steps.push(StepEdit {
                         button: None,
-                        delay: "0.5".into(),
+                        delay: (f64::from(MAX_DELAY_MS) / 1000.0).to_string(),
                     });
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -721,6 +720,23 @@ fn first_draft(settings: &Settings, game: Game) -> Draft {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn draft_accepts_fractional_seconds_up_to_half_a_second() {
+        let settings = Settings::default();
+        let mut draft = Draft::from_saved(0, &settings.combos[0]);
+        for (value, milliseconds) in [("0", 0), ("0.125", 125), ("0,5", 500)] {
+            draft.steps[1].delay = value.into();
+            assert_eq!(
+                draft.as_combo(Game::Poe2).unwrap().steps[1].delay_ms,
+                milliseconds
+            );
+        }
+        for invalid in ["-0.01", "0.501", "1", "NaN"] {
+            draft.steps[1].delay = invalid.into();
+            assert!(draft.as_combo(Game::Poe2).is_err());
+        }
+    }
 
     #[test]
     fn startup_renders_settings_first_and_landing_for_saved_profiles() {

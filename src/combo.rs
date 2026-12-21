@@ -73,7 +73,7 @@ pub struct Step {
     pub delay_ms: u32,
 }
 
-pub const MAX_DELAY_MS: u32 = 60_000;
+pub const MAX_DELAY_MS: u32 = 500;
 pub const MAX_STEPS: usize = 32;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
