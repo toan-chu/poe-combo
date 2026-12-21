@@ -48,9 +48,13 @@ impl Txt {
                 }
             }
             egui::CentralPanel::default().show(ui, |ui| {
-                let (status, runs) = {
+                let (status, runs, log) = {
                     let control = shared.lock().expect("controls");
-                    (control.session.status, control.session.progress.clone())
+                    (
+                        control.session.status,
+                        control.session.progress.clone(),
+                        control.log.clone(),
+                    )
                 };
                 ui.heading("TXT test");
                 ui.label(format!(
@@ -133,6 +137,16 @@ impl Txt {
                         }
                     }
                 });
+                // Shows what the app heard, so a key that does nothing can be explained.
+                ui.label(
+                    RichText::new(if log.is_empty() {
+                        "Keys the app hears will be listed here.".to_owned()
+                    } else {
+                        log.iter().cloned().collect::<Vec<_>>().join("   ·   ")
+                    })
+                    .color(crate::appearance::MUTED)
+                    .size(12.0),
+                );
                 if let Some(name) = self.file.as_deref().and_then(|path| path.file_name()) {
                     ui.label(name.to_string_lossy());
                 }

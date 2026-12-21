@@ -90,6 +90,7 @@ impl Draft {
         Ok(Some(Combo {
             name: format!("Combo {}", slot + 1),
             game,
+            slot: Some(slot),
             trigger,
             steps,
         }))
@@ -657,10 +658,17 @@ impl App {
 
     /// Arm state, the latest run of each combo and the arm/pause button, always in view.
     fn status_bar(&mut self, ui: &mut egui::Ui) {
-        let (status, progress) = {
+        let (status, progress, armed) = {
             let control = self.shared.lock().expect("controls");
-            (control.session.status, control.session.progress.clone())
+            (
+                control.session.status,
+                control.session.progress.clone(),
+                control.session.armed(),
+            )
         };
+        let ready = self
+            .combos()
+            .map(|combos| combos.map(|combo| combo.is_some()));
         appearance::settings_panel()
             .inner_margin(egui::Margin::symmetric(14, 8))
             .show(ui, |ui| {
@@ -673,6 +681,19 @@ impl App {
                     );
                     for (slot, run) in progress.iter().enumerate() {
                         ui.separator();
+                        // Green: pressing its start button runs it now. Red: it will not.
+                        let (works, why) = match &ready {
+                            Ok(ready) if !ready[slot] => (false, "Not set up"),
+                            Err(_) => (false, "Needs fixing, see Before you play"),
+                            Ok(_) if !armed => (false, "Paused: press Arm/pause in the game"),
+                            Ok(_) => (true, "Works now"),
+                        };
+                        ui.label(RichText::new("●").color(if works {
+                            appearance::GREEN
+                        } else {
+                            appearance::RED
+                        }))
+                        .on_hover_text(why);
                         ui.label(RichText::new(format!("Combo {}", slot + 1)).color(MUTED));
                         match run.as_ref().filter(|run| run.game == self.game) {
                             Some(run) => {
@@ -1116,5 +1137,22 @@ mod tests {
             drafts[1].as_ref().unwrap().trigger,
             Button::Key(b'R' as u16)
         );
+    }
+
+    #[test]
+    fn combo_2_alone_saves_once_and_stays_in_its_card() {
+        let ctx = egui::Context::default();
+        let mut app = test_app(&ctx, true);
+        app.drafts[0] = Draft::empty();
+        app.drafts[1].trigger = Some(Button::Key(b'R' as u16));
+        app.drafts[1].steps[0].button = Some(Button::Key(b'D' as u16));
+        app.autosave();
+        assert!(
+            app.saved(),
+            "a second autosave would pause the session again"
+        );
+        let [first, second] = app.settings.slots(Game::Poe2);
+        assert!(first.is_none());
+        assert_eq!(second.unwrap().trigger, Button::Key(b'R' as u16));
     }
 }

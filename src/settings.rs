@@ -28,6 +28,7 @@ impl Default for Settings {
             combos: vec![Combo {
                 name: "Combo 1".into(),
                 game: Game::Poe2,
+                slot: Some(0),
                 trigger: Button::Mouse(4),
                 steps: vec![
                     Step {
@@ -61,12 +62,24 @@ impl Settings {
 
     /// The saved Combo 1 and Combo 2 of a game, in order.
     pub fn slots(&self, game: Game) -> [Option<&Combo>; SLOTS] {
-        let mut slots = [None; SLOTS];
-        for (slot, combo) in slots
-            .iter_mut()
-            .zip(self.combos.iter().filter(|combo| combo.game == game))
-        {
-            *slot = Some(combo);
+        let mut slots: [Option<&Combo>; SLOTS] = [None; SLOTS];
+        let combos: Vec<&Combo> = self.combos.iter().filter(|c| c.game == game).collect();
+        let mut placed = vec![false; combos.len()];
+        // Combos that name their card go there; the rest fill the free cards in order.
+        for (index, combo) in combos.iter().enumerate() {
+            if let Some(slot) = combo.slot.filter(|slot| *slot < SLOTS)
+                && slots[slot].is_none()
+            {
+                slots[slot] = Some(combo);
+                placed[index] = true;
+            }
+        }
+        for (index, combo) in combos.iter().enumerate() {
+            if !placed[index]
+                && let Some(free) = slots.iter_mut().find(|slot| slot.is_none())
+            {
+                *free = Some(combo);
+            }
         }
         slots
     }
@@ -74,7 +87,12 @@ impl Settings {
     /// Replaces a game's combos with the given slots, keeping other games as they are.
     pub fn set_slots(&mut self, game: Game, slots: [Option<Combo>; SLOTS]) {
         self.combos.retain(|combo| combo.game != game);
-        self.combos.extend(slots.into_iter().flatten());
+        for (index, combo) in slots.into_iter().enumerate() {
+            if let Some(mut combo) = combo {
+                combo.slot = Some(index);
+                self.combos.push(combo);
+            }
+        }
     }
 
     pub fn validate(&self) -> bool {

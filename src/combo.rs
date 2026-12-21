@@ -82,6 +82,9 @@ pub const SLOTS: usize = 2;
 pub struct Combo {
     pub name: String,
     pub game: Game,
+    /// Which card holds it: 0 for Combo 1, 1 for Combo 2. Older files have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<usize>,
     pub trigger: Button,
     pub steps: Vec<Step>,
 }
@@ -272,6 +275,7 @@ mod tests {
         Combo {
             name: "Sample".into(),
             game: Game::Poe2,
+            slot: Some(0),
             trigger: Button::Mouse(4),
             steps: vec![
                 Step {
@@ -359,6 +363,7 @@ mod tests {
         let flask = Combo {
             name: "Flask".into(),
             game: Game::Poe2,
+            slot: Some(1),
             trigger: Button::Key(b'R' as u16),
             steps: vec![
                 Step {

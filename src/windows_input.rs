@@ -2,7 +2,7 @@ use crate::combo::{Button, Combo, Game, SLOTS, Session, Status, WindowId};
 use crate::settings::Settings;
 use eframe::egui;
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::ffi::OsString;
 use std::io;
 use std::os::windows::ffi::OsStringExt;
@@ -54,6 +54,10 @@ pub struct Controls {
     pub picked: Option<(Capture, Button)>,
     /// True once the notification-area icon is in place, so minimizing can hide the window.
     pub tray_ready: bool,
+    /// What the hooks did with recent presses during a TXT test, newest last.
+    pub log: VecDeque<String>,
+    log_version: u64,
+    refusal: &'static str,
     held: HashSet<Button>,
     swallowed: HashSet<Button>,
 }
@@ -68,6 +72,9 @@ impl Controls {
             capture: None,
             picked: None,
             tray_ready: false,
+            log: VecDeque::new(),
+            log_version: 0,
+            refusal: "",
             held: HashSet::new(),
             swallowed: HashSet::new(),
         }
@@ -81,6 +88,7 @@ impl Controls {
             return in_target;
         }
         if self.active_combos().iter().all(Option::is_none) {
+            self.refusal = "no combo is ready";
             return false;
         }
 
@@ -97,7 +105,22 @@ impl Controls {
             self.session.arm(active);
             return true;
         }
+        self.refusal = if self.test.is_some() {
+            "press it inside the TXT window"
+        } else {
+            "the active window is not the selected game"
+        };
         false
+    }
+
+    fn note(&mut self, text: String) {
+        if self.test.is_some() {
+            self.log_version += 1;
+            self.log.push_back(text);
+            while self.log.len() > 6 {
+                self.log.pop_front();
+            }
+        }
     }
 
     /// The two combos that respond right now: the editor's drafts in a TXT test,
@@ -141,15 +164,29 @@ impl Controls {
             return false;
         }
 
+        let label = button.label();
         if button == Button::ENTER {
             if self.session.armed() {
                 self.session.pause(Status::Chat);
+                self.note("Enter: paused for chat".into());
             }
             return false;
         }
         if button == self.settings.toggle {
-            let first = pulse || self.held.insert(button);
-            return first && self.toggle() && self.consume(button, pulse);
+            if !(pulse || self.held.insert(button)) {
+                return false;
+            }
+            if self.toggle() {
+                let state = if self.session.armed() {
+                    "armed"
+                } else {
+                    "paused"
+                };
+                self.note(format!("{label}: {state}"));
+                return self.consume(button, pulse);
+            }
+            self.note(format!("{label}: not armed, {}", self.refusal));
+            return false;
         }
         let started = self
             .active_combos()
@@ -161,14 +198,22 @@ impl Controls {
                     .map(|c| (slot, c))
             });
         // The start button only starts the steps; the game never receives it.
-        if let Some((slot, combo)) = started
-            && (pulse || self.held.insert(button))
-            && self.session.in_target(active)
-        {
-            self.session.trigger(slot, &combo, Instant::now());
-            return self.consume(button, pulse);
+        let Some((slot, combo)) = started else {
+            if !matches!(button, Button::Mouse(1..=3)) {
+                self.note(format!("{label}: not a start button"));
+            }
+            return false;
+        };
+        if !(pulse || self.held.insert(button)) {
+            return false;
         }
-        false
+        if !self.session.in_target(active) {
+            self.note(format!("{label}: ignored, not armed in this window"));
+            return false;
+        }
+        self.session.trigger(slot, &combo, Instant::now());
+        self.note(format!("{label}: Combo {} started", slot + 1));
+        self.consume(button, pulse)
     }
 }
 
@@ -207,85 +252,167 @@ thread_local! {
     static WORKER: RefCell<Option<WorkerData>> = const { RefCell::new(None) };
     static KEY_RELEASE: RefCell<bool> = const { RefCell::new(false) };
     static MOUSE_RELEASE: RefCell<bool> = const { RefCell::new(false) };
+    static LOG_SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static KEYBOARD_HOOK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static REHOOK_TICKS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
+/// Two threads: one that only listens to the keyboard and mouse, so Windows never
+/// drops its hooks for answering slowly, and one that sends steps and updates the tray.
 pub struct InputWorker {
-    id: u32,
-    join: Option<JoinHandle<()>>,
+    threads: Vec<(u32, JoinHandle<()>)>,
+}
+
+type Teardown = Box<dyn FnOnce()>;
+
+fn spawn_loop(
+    name: &str,
+    data: WorkerData,
+    setup: fn() -> io::Result<Teardown>,
+    on_timer: Option<fn(&WorkerData)>,
+) -> io::Result<(u32, JoinHandle<()>)> {
+    let (started, receive) = mpsc::sync_channel(0);
+    let join = thread::Builder::new().name(name.into()).spawn(move || {
+        WORKER.with(|worker| *worker.borrow_mut() = Some(data.clone()));
+        // Each thread owns its message queue, hooks, timer and windows.
+        unsafe {
+            let mut message = MSG::default();
+            PeekMessageW(&mut message, null_mut(), 0, 0, PM_NOREMOVE);
+            let teardown = match setup() {
+                Ok(teardown) => teardown,
+                Err(error) => {
+                    let _ = started.send(Err(error));
+                    return;
+                }
+            };
+            let timer = if on_timer.is_some() {
+                SetTimer(null_mut(), 0, 10, None)
+            } else {
+                0
+            };
+            if on_timer.is_some() && timer == 0 {
+                let _ = started.send(Err(io::Error::last_os_error()));
+                teardown();
+                return;
+            }
+            if started.send(Ok(GetCurrentThreadId())).is_ok() {
+                while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
+                    if let Some(on_timer) = on_timer
+                        && message.message == WM_TIMER
+                        && message.wParam == timer
+                    {
+                        on_timer(&data);
+                    } else {
+                        TranslateMessage(&message);
+                        DispatchMessageW(&message);
+                    }
+                }
+            }
+            if timer != 0 {
+                KillTimer(null_mut(), timer);
+            }
+            teardown();
+        }
+    })?;
+    let id = receive.recv().map_err(io::Error::other)??;
+    Ok((id, join))
+}
+
+fn install_hooks() -> io::Result<Teardown> {
+    // The hooks are removed by the returned closure on this same thread.
+    unsafe {
+        let module = GetModuleHandleW(null());
+        let keyboard = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), module, 0);
+        KEYBOARD_HOOK.set(keyboard as usize);
+        let mouse = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook), module, 0);
+        let focus = SetWinEventHook(
+            EVENT_SYSTEM_FOREGROUND,
+            EVENT_SYSTEM_FOREGROUND,
+            null_mut(),
+            Some(focus_changed),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT,
+        );
+        let error = io::Error::last_os_error();
+        let teardown = move || {
+            if !focus.is_null() {
+                UnhookWinEvent(focus);
+            }
+            if !mouse.is_null() {
+                UnhookWindowsHookEx(mouse);
+            }
+            let keyboard = KEYBOARD_HOOK.replace(0) as HHOOK;
+            if !keyboard.is_null() {
+                UnhookWindowsHookEx(keyboard);
+            }
+        };
+        if keyboard.is_null() || mouse.is_null() || focus.is_null() {
+            teardown();
+            return Err(error);
+        }
+        Ok(Box::new(teardown))
+    }
+}
+
+/// Input methods such as UniKey reinstall their keyboard hook to stay first and may
+/// not pass keys on. Reinstalling ours every second keeps it ahead of them.
+fn refresh_keyboard_hook(_: &WorkerData) {
+    let ticks = REHOOK_TICKS.get() + 1;
+    REHOOK_TICKS.set(ticks % 100);
+    if ticks < 100 {
+        return;
+    }
+    // Both hooks belong to this thread; the old one is removed only once the new one is in.
+    unsafe {
+        let fresh = SetWindowsHookExW(
+            WH_KEYBOARD_LL,
+            Some(keyboard_hook),
+            GetModuleHandleW(null()),
+            0,
+        );
+        if !fresh.is_null() {
+            let old = KEYBOARD_HOOK.replace(fresh as usize) as HHOOK;
+            if !old.is_null() {
+                UnhookWindowsHookEx(old);
+            }
+        }
+    }
+}
+
+fn install_runner() -> io::Result<Teardown> {
+    WORKER.with(|worker| {
+        if let Some(data) = worker.borrow().as_ref() {
+            start_tray(data);
+        }
+    });
+    Ok(Box::new(crate::tray::destroy))
 }
 
 impl InputWorker {
     pub fn start(shared: Shared, gui: egui::Context) -> io::Result<Self> {
-        let (started, receive) = mpsc::sync_channel(0);
-        let join = thread::Builder::new()
-            .name("poe-input".into())
-            .spawn(move || {
-                let data = WorkerData { shared, gui };
-                WORKER.with(|worker| *worker.borrow_mut() = Some(data.clone()));
-                // Hooks and foreground events run on this thread's message queue.
-                unsafe {
-                    let mut message = MSG::default();
-                    PeekMessageW(&mut message, null_mut(), 0, 0, PM_NOREMOVE);
-                    let module = GetModuleHandleW(null());
-                    let keyboard =
-                        SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), module, 0);
-                    let mouse = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook), module, 0);
-                    let focus = SetWinEventHook(
-                        EVENT_SYSTEM_FOREGROUND,
-                        EVENT_SYSTEM_FOREGROUND,
-                        null_mut(),
-                        Some(focus_changed),
-                        0,
-                        0,
-                        WINEVENT_OUTOFCONTEXT,
-                    );
-                    let timer = SetTimer(null_mut(), 0, 10, None);
-                    let ready =
-                        !keyboard.is_null() && !mouse.is_null() && !focus.is_null() && timer != 0;
-                    let sent = if ready {
-                        started.send(Ok(GetCurrentThreadId()))
-                    } else {
-                        started.send(Err(io::Error::last_os_error()))
-                    };
-                    if ready && sent.is_ok() {
-                        start_tray(&data);
-                        while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
-                            if message.message == WM_TIMER && message.wParam == timer {
-                                tick(&data);
-                            } else {
-                                TranslateMessage(&message);
-                                DispatchMessageW(&message);
-                            }
-                        }
-                    }
-                    crate::tray::destroy();
-                    if timer != 0 {
-                        KillTimer(null_mut(), timer);
-                    }
-                    if !focus.is_null() {
-                        UnhookWinEvent(focus);
-                    }
-                    if !mouse.is_null() {
-                        UnhookWindowsHookEx(mouse);
-                    }
-                    if !keyboard.is_null() {
-                        UnhookWindowsHookEx(keyboard);
-                    }
-                }
-            })?;
-        let id = receive.recv().map_err(io::Error::other)??;
-        Ok(Self {
-            id,
-            join: Some(join),
-        })
+        let data = WorkerData { shared, gui };
+        let hooks = spawn_loop(
+            "poe-hooks",
+            data.clone(),
+            install_hooks,
+            Some(refresh_keyboard_hook),
+        )?;
+        let mut worker = Self {
+            threads: vec![hooks],
+        };
+        worker
+            .threads
+            .push(spawn_loop("poe-runner", data, install_runner, Some(tick))?);
+        Ok(worker)
     }
 }
 
 impl Drop for InputWorker {
     fn drop(&mut self) {
-        unsafe { PostThreadMessageW(self.id, WM_QUIT, 0, 0) };
-        if let Some(thread) = self.join.take() {
-            let _ = thread.join();
+        for (id, join) in self.threads.drain(..) {
+            unsafe { PostThreadMessageW(id, WM_QUIT, 0, 0) };
+            let _ = join.join();
         }
     }
 }
@@ -458,7 +585,18 @@ fn tick(data: &WorkerData) {
     let generation = state.session.generation();
     let changed = state.session.status != before;
     let (armed, status) = (state.session.armed(), state.session.status);
+    let log = (state.log_version != LOG_SEEN.get()).then(|| {
+        LOG_SEEN.set(state.log_version);
+        state.log.iter().cloned().collect::<Vec<_>>().join("\n")
+    });
     drop(state);
+    if let Some(log) = log {
+        // The TXT window shows these lines; the file lets a tester send them on.
+        if let Ok(path) = crate::settings::settings_file() {
+            let _ = std::fs::write(path.with_file_name("input-log.txt"), log);
+        }
+        data.gui.request_repaint();
+    }
     crate::tray::sync(armed, status.label());
     if changed {
         data.gui.request_repaint();
