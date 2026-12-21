@@ -53,7 +53,7 @@ Mở `poe-combo.exe` bằng quyền người dùng thông thường trên Window
 
 | Hiện tượng | Kiểm tra |
 | --- | --- |
-| Game đang mở nhưng ` chưa bật | Chọn đúng file của tiến trình game, có thể khác launcher. Kiểm tra game và app chạy cùng mức quyền. |
+| Game đang mở nhưng bấm phím Arm/pause không bật | Chọn đúng file của tiến trình game, có thể khác launcher. Kiểm tra game và app chạy cùng mức quyền. |
 | Nút hông không hiện khi ghi nhận | Gán nút thành phím Windows nhận được trong phần mềm của hãng chuột. |
 | Tool khác cũng dùng phím Arm/pause | Đổi ô **Arm/pause** sang một phím còn trống. |
 | Combo thử không gõ vào Notepad hoặc Word | Dùng cửa sổ mở bằng **Test with TXT** trong PoE Combo. |
