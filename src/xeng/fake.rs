@@ -111,6 +111,8 @@ pub struct FakeSite {
     /// The fullest any rate limit window has ever been, 1.0 being the site's own limit.
     pub peak: f64,
     pub ninja_down: bool,
+    /// Items without a price come last whichever way the search is sorted.
+    pub unpriced_last: bool,
     sent: [Vec<i64>; 2],
 }
 
@@ -229,7 +231,7 @@ impl FakeSite {
             .map(|item| id(item.id))
             .collect();
         let total = found.len();
-        if asked["sort"]["price"] == "desc" {
+        if asked["sort"]["price"] == "desc" && !self.unpriced_last {
             found.reverse();
         }
         found.truncate(100);

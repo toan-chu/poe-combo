@@ -12,6 +12,19 @@ const SITE: &str = "https://www.pathofexile.com/api/trade2";
 const READ_AT_ONCE: usize = 10;
 /// When the site asks to slow down without saying for how long.
 const DEFAULT_PAUSE_SECONDS: i64 = 1_800;
+/// Gear outside a Merchant's Tab is not listed, so in a large stash it is counted, not read.
+const GEAR: [&str; 3] = ["normal", "magic", "rare"];
+/// Kinds outside `currency` that hold stackable items.
+const OTHER_STACKABLES: [&str; 8] = [
+    "gem",
+    "map.fragment",
+    "map.breachstone",
+    "map.barya",
+    "map.bosskey",
+    "map.ultimatum",
+    "map.logbook",
+    "card",
+];
 
 pub struct TradeSource {
     http: Box<dyn Http>,
@@ -23,7 +36,63 @@ pub struct TradeSource {
 struct Filter {
     /// Only what others can buy at once, which means a Merchant's Tab.
     on_sale: bool,
+    rarity: Option<&'static str>,
+    category: Option<&'static str>,
     dearest_first: bool,
+}
+
+/// The site's own division of a category, for when one holds more than a search can show.
+fn narrower(category: Option<&str>) -> &'static [&'static str] {
+    match category {
+        None => &[
+            "weapon",
+            "armour",
+            "accessory",
+            "jewel",
+            "flask",
+            "map",
+            "gem",
+            "currency",
+            "sanctum.relic",
+        ],
+        Some("weapon") => &[
+            "weapon.onemelee",
+            "weapon.twomelee",
+            "weapon.ranged",
+            "weapon.caster",
+        ],
+        Some("armour") => &[
+            "armour.helmet",
+            "armour.chest",
+            "armour.gloves",
+            "armour.boots",
+            "armour.quiver",
+            "armour.shield",
+            "armour.focus",
+            "armour.buckler",
+        ],
+        Some("accessory") => &["accessory.amulet", "accessory.belt", "accessory.ring"],
+        Some("flask") => &["flask.life", "flask.mana", "flask.charm"],
+        Some("gem") => &["gem.activegem", "gem.supportgem", "gem.metagem"],
+        Some("map") => &[
+            "map.waystone",
+            "map.tablet",
+            "map.fragment",
+            "map.breachstone",
+            "map.logbook",
+            "map.barya",
+            "map.bosskey",
+            "map.ultimatum",
+        ],
+        Some("currency") => &[
+            "currency.omen",
+            "currency.socketable",
+            "currency.rune",
+            "currency.soulcore",
+            "currency.idol",
+        ],
+        Some(_) => &[],
+    }
 }
 
 /// An item id and the search it came from. The site wants both to show the item.
@@ -42,7 +111,7 @@ struct Found {
 
 impl Found {
     fn add(&mut self, hits: Vec<Hit>) {
-        let known: HashSet<String> = self.hits.iter().map(|hit| hit.id.clone()).collect();
+        let known = self.ids();
         self.hits
             .extend(hits.into_iter().filter(|hit| !known.contains(&hit.id)));
     }
@@ -50,26 +119,22 @@ impl Found {
     fn unseen(&self) -> usize {
         self.total.saturating_sub(self.hits.len())
     }
+
+    fn ids(&self) -> HashSet<String> {
+        self.hits.iter().map(|hit| hit.id.clone()).collect()
+    }
 }
 
 impl StashSource for TradeSource {
     fn read(&mut self, profile: &Profile, job: &Job) -> Answer<StashRead> {
         let all = self.both_ways(profile, &Filter::default(), job)?;
         if all.total == 0 {
-            return Ok(StashRead::default());
+            Ok(StashRead::default())
+        } else if all.unseen() == 0 {
+            self.read_whole(profile, all, job)
+        } else {
+            self.read_in_parts(profile, all.total, job)
         }
-        let on_sale = Filter {
-            on_sale: true,
-            ..Filter::default()
-        };
-        let on_sale = self.both_ways(profile, &on_sale, job)?;
-        let on_sale = on_sale.hits.into_iter().map(|hit| hit.id).collect();
-        let (items, unreadable) = self.items(&all.hits, &on_sale, job)?;
-        Ok(StashRead {
-            items,
-            found: all.total as u32,
-            missing: (all.unseen() + unreadable) as u32,
-        })
     }
 }
 
@@ -79,6 +144,104 @@ impl TradeSource {
             http,
             limiter: RateLimiter::default(),
         }
+    }
+
+    /// Every item is within reach of one search, so all of them are read.
+    fn read_whole(&mut self, profile: &Profile, all: Found, job: &Job) -> Answer<StashRead> {
+        let on_sale = Filter {
+            on_sale: true,
+            ..Filter::default()
+        };
+        let on_sale = self.collect(profile, &on_sale, job)?;
+        let (items, unreadable) = self.items(&all.hits, &on_sale.ids(), job)?;
+        Ok(StashRead {
+            items,
+            found: all.total as u32,
+            missing: (on_sale.unseen() + unreadable) as u32,
+        })
+    }
+
+    /// Reads what is listed and only counts the gear that is not. Whatever is left over
+    /// between the parts and the total is reported, never hidden.
+    fn read_in_parts(&mut self, profile: &Profile, total: usize, job: &Job) -> Answer<StashRead> {
+        let (mut wanted, mut counted, mut missing) = (Found::default(), 0, 0);
+        for rarity in GEAR {
+            let part = Filter {
+                on_sale: true,
+                rarity: Some(rarity),
+                ..Filter::default()
+            };
+            let part = self.collect(profile, &part, job)?;
+            missing += part.unseen();
+            wanted.add(part.hits);
+        }
+        let on_sale = wanted.ids();
+
+        for rarity in GEAR {
+            let part = Filter {
+                rarity: Some(rarity),
+                ..Filter::default()
+            };
+            counted += self.search(profile, &part, job)?.total;
+        }
+        let uniques = Filter {
+            rarity: Some("unique"),
+            ..Filter::default()
+        };
+        let currency = Filter {
+            category: Some("currency"),
+            ..Filter::default()
+        };
+        for part in [uniques, currency] {
+            let part = self.collect(profile, &part, job)?;
+            counted += part.total;
+            missing += part.unseen();
+            wanted.add(part.hits);
+        }
+        let mut others = HashSet::new();
+        for category in OTHER_STACKABLES {
+            if counted >= total {
+                break;
+            }
+            let part = Filter {
+                category: Some(category),
+                ..Filter::default()
+            };
+            let part = self.collect(profile, &part, job)?;
+            counted += part.total;
+            missing += part.unseen();
+            others.extend(part.ids());
+            wanted.add(part.hits);
+        }
+
+        let (items, unreadable) = self.items(&wanted.hits, &on_sale, job)?;
+        // Those other kinds also hold a few items that were already counted by their rarity.
+        let counted_twice = items
+            .iter()
+            .filter(|item| item.rarity != Rarity::Other && others.contains(&item.id))
+            .count();
+        missing += total.saturating_sub(counted - counted_twice) + unreadable;
+        Ok(StashRead {
+            items,
+            found: total as u32,
+            missing: missing as u32,
+        })
+    }
+
+    /// As many of the matching items as the site lets one see, category by category if needed.
+    fn collect(&mut self, profile: &Profile, filter: &Filter, job: &Job) -> Answer<Found> {
+        let mut found = self.both_ways(profile, filter, job)?;
+        for category in narrower(filter.category) {
+            if found.unseen() == 0 {
+                break;
+            }
+            let part = Filter {
+                category: Some(category),
+                ..filter.clone()
+            };
+            found.add(self.collect(profile, &part, job)?.hits);
+        }
+        Ok(found)
     }
 
     /// Cheapest first, then dearest first when one search cannot show everything.
@@ -97,7 +260,7 @@ impl TradeSource {
     fn search(&mut self, profile: &Profile, filter: &Filter, job: &Job) -> Answer<Found> {
         let status = if filter.on_sale { "securable" } else { "any" };
         let order = if filter.dearest_first { "desc" } else { "asc" };
-        let query = json!({
+        let mut query = json!({
             "query": {
                 "status": {"option": status},
                 "stats": [{"type": "and", "filters": []}],
@@ -110,6 +273,12 @@ impl TradeSource {
             },
             "sort": {"price": order},
         });
+        for (name, option) in [("rarity", filter.rarity), ("category", filter.category)] {
+            if let Some(option) = option {
+                query["query"]["filters"]["type_filters"]["filters"][name] =
+                    json!({"option": option});
+            }
+        }
         let request = Request {
             url: format!("{SITE}/search/poe2/{}", encode(&profile.league)),
             body: Some(query.to_string()),
@@ -438,5 +607,89 @@ mod tests {
             "Glowing Emerald of Haste"
         );
         assert_eq!(plain("[Waystone] (Tier 15)"), "Waystone (Tier 15)");
+    }
+
+    fn quad(count: u32) -> impl Iterator<Item = FakeItem> {
+        (100..100 + count).map(|n| gear(n, "Quad", "Rare"))
+    }
+
+    #[test]
+    fn a_large_stash_skips_gear_outside_the_merchants_tab() {
+        let mut items = small();
+        items.extend(quad(270));
+        items.push(FakeItem {
+            stash: "Gems".into(),
+            category: "gem",
+            ..orb(400, "Uncut Skill Gem", 2)
+        });
+        let http = FakeHttp::with(items);
+        let read = read(&http).unwrap();
+        assert_eq!((read.items.len(), read.found, read.missing), (88, 359, 0));
+        assert!(
+            read.items
+                .iter()
+                .all(|item| item.stash != "Quad" && item.stash != "Dump")
+        );
+        let unique: std::collections::HashSet<_> = read.items.iter().map(|item| &item.id).collect();
+        assert_eq!(unique.len(), 88);
+        assert!(http.site.lock().unwrap().peak <= 0.75);
+    }
+
+    #[test]
+    fn whatever_the_searches_cannot_reach_is_reported() {
+        let mut items = small();
+        items.extend(quad(270));
+        items.extend((400..420).map(|n| FakeItem {
+            stash: "Odd".into(),
+            category: "mystery",
+            ..orb(n, "Mystery", 1)
+        }));
+        let read = read(&FakeHttp::with(items)).unwrap();
+        assert_eq!((read.items.len(), read.missing), (87, 20));
+    }
+
+    #[test]
+    fn a_merchants_tab_with_250_rares_is_read_in_full() {
+        let kinds = ["accessory.ring", "armour.helmet", "weapon.bow"];
+        let items = (0..250).map(|n| FakeItem {
+            category: kinds[n as usize % 3],
+            ..sale(n, "Rare", 1.0, "chaos")
+        });
+        let http = FakeHttp::with(items.collect());
+        let read = read(&http).unwrap();
+        assert_eq!((read.items.len(), read.missing), (250, 0));
+        assert!(http.site.lock().unwrap().peak <= 0.75);
+    }
+
+    #[test]
+    fn currency_beyond_one_search_is_split_by_kind() {
+        let mut items: Vec<_> = (0..60).map(|n| orb(n, "Orb", 1)).collect();
+        let kinds = [("currency.rune", 60), ("currency.omen", 20)];
+        for (first, (category, count)) in [100, 200].into_iter().zip(kinds) {
+            items.extend((first..first + count).map(|n| FakeItem {
+                category,
+                ..orb(n, "Rune", 1)
+            }));
+        }
+        let http = FakeHttp::with(items);
+        // Sorting by price cannot tell unpriced items apart, whichever way it goes.
+        http.site.lock().unwrap().unpriced_last = true;
+        let read = read(&http).unwrap();
+        assert_eq!((read.items.len(), read.found, read.missing), (140, 140, 0));
+    }
+
+    #[test]
+    fn gear_among_the_other_kinds_does_not_hide_a_gap() {
+        let mut items = small();
+        items.extend(quad(270));
+        items.extend((400..405).map(|n| FakeItem {
+            category: "map.logbook",
+            ..gear(n, "Maps", "Normal")
+        }));
+        items.extend((500..505).map(|n| FakeItem {
+            category: "mystery",
+            ..orb(n, "Mystery", 1)
+        }));
+        assert_eq!(read(&FakeHttp::with(items)).unwrap().missing, 5);
     }
 }
