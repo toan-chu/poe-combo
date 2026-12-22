@@ -10,6 +10,7 @@ pub mod icons;
 pub mod limiter;
 pub mod prices;
 pub mod rows;
+pub mod setup;
 pub mod store;
 pub mod text;
 pub mod trade;

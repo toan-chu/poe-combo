@@ -1,6 +1,7 @@
 //! The XèngPOE page: shows what the store holds and tells the worker what to do.
 
 use super::http::WebHttp;
+use super::setup::{Choice, Setup};
 use super::store::Store;
 use super::text::{countdown, day_and_hour, local_time};
 use super::value::Snapshot;
@@ -19,6 +20,8 @@ use std::time::Duration;
 const FRESH: i64 = 5 * 60_000;
 /// The setting that holds the profile in use.
 const PROFILE: &str = "profile";
+/// The setting that tells the player has read what a public stash means.
+const WARNED: &str = "warned";
 /// The bar on top holds two lines of this height.
 const BAR: f32 = 76.0;
 const LINE: f32 = 26.0;
@@ -109,6 +112,8 @@ struct Desk {
     progress: Option<Progress>,
     /// Why there are no new numbers, until the next refresh begins.
     notice: Option<String>,
+    /// Takes the place of the page while the player chooses an account.
+    setup: Option<Setup>,
 }
 
 impl Desk {
@@ -128,8 +133,12 @@ impl Desk {
             before: None,
             progress: None,
             notice: None,
+            setup: None,
         };
         desk.load()?;
+        if desk.profile.is_none() {
+            desk.choose_account()?;
+        }
         Ok(desk)
     }
 
@@ -148,6 +157,33 @@ impl Desk {
             self.now = self.store.snapshot(profile.id, 0)?;
             self.before = self.store.snapshot(profile.id, 1)?;
         }
+        Ok(())
+    }
+
+    /// Shows the form, filled in with the account in use.
+    fn choose_account(&mut self) -> Answer<()> {
+        let mut setup = Setup {
+            understood: self.store.setting(WARNED)?.is_some(),
+            ..Setup::default()
+        };
+        if let Some(profile) = &self.profile {
+            setup.account.clone_from(&profile.account);
+            setup.league.clone_from(&profile.league);
+        }
+        self.setup = Some(setup);
+        self.worker.leagues();
+        Ok(())
+    }
+
+    /// Moves to another account or league. Each pair keeps a history of its own.
+    fn use_account(&mut self, account: &str, league: &str) -> Answer<()> {
+        let profile = self.store.profile(account, league)?;
+        self.store.set_setting(PROFILE, &profile.id.to_string())?;
+        self.store.set_setting(WARNED, "1")?;
+        self.profile = Some(profile);
+        self.setup = None;
+        self.load()?;
+        self.refresh();
         Ok(())
     }
 
@@ -190,14 +226,41 @@ impl Desk {
                 }
                 Event::Empty => self.end(Some(NOTHING_FOUND.into())),
                 Event::Failed(error) => self.end(Some(explain(&error))),
-                Event::Leagues(_) | Event::IconSaved => {}
+                Event::Leagues(answer) => {
+                    if let Some(setup) = &mut self.setup {
+                        setup.listed(answer);
+                    }
+                }
+                Event::IconSaved => {}
             }
+        }
+    }
+
+    /// Tells the player about a failed read or write instead of hiding it.
+    fn note(&mut self, done: Answer<()>) {
+        if let Err(error) = done {
+            self.notice = Some(explain(&error));
         }
     }
 
     fn draw(&mut self, ui: &mut Ui, now: i64) {
         self.receive();
-        self.bar(ui, now);
+        if let Some(setup) = &mut self.setup {
+            match setup.show(ui, self.profile.is_some()) {
+                Choice::None => {}
+                Choice::Save { account, league } => {
+                    let done = self.use_account(&account, &league);
+                    self.note(done);
+                }
+                Choice::Cancel => self.setup = None,
+                Choice::Retry => {
+                    setup.leagues = None;
+                    self.worker.leagues();
+                }
+            }
+        } else {
+            self.bar(ui, now);
+        }
         if let Some(notice) = &self.notice {
             ui.allocate_ui_with_layout(
                 vec2(ui.available_width(), NOTICE),
@@ -223,6 +286,10 @@ impl Desk {
     fn account_line(&mut self, ui: &mut Ui) {
         if let Some(profile) = &self.profile {
             ui.label(format!("{} · {}", profile.account, profile.league));
+        }
+        if ui.button("Đổi").clicked() {
+            let done = self.choose_account();
+            self.note(done);
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let size = vec2(96.0, LINE);
@@ -803,5 +870,73 @@ mod tests {
         let old = NOW - 3 * 24 * 60 * MINUTE;
         assert!(at(old).contains(&format!("Giá poe.ninja lúc {}", local_time(old))));
         assert!(!at(0).contains("poe.ninja"), "there was no price at all");
+    }
+
+    #[test]
+    fn nothing_is_read_until_the_warning_is_accepted() {
+        let mut bench = Bench::opened("setup", None);
+        bench.now = now_ms();
+        bench.wait("Conquerors of Wraeclast"); // the current season is preselected
+        bench.click("TenTaiKhoan#1234"); // the hint in the empty field
+        bench.retype("  Ten#1234 ");
+        bench.click("Lưu và tải kho");
+        assert_eq!(bench.http.searches(), 0);
+        bench.click("Tôi đã hiểu");
+        bench.click("Lưu và tải kho");
+        bench.wait("Cập nhật ");
+        assert!(has(&bench.show(), "Ten#1234 · Conquerors of Wraeclast"));
+        let calls = bench.http.site.lock().unwrap().calls.join("\n");
+        assert!(
+            calls.contains(r#""account":{"input":"Ten#1234"}"#),
+            "pasted spaces must be trimmed"
+        );
+    }
+
+    #[test]
+    fn the_season_list_can_be_asked_for_again() {
+        let mut bench = Bench::new("seasons", None);
+        bench.http.site.lock().unwrap().ninja_down = true;
+        bench.page.opened(&bench.ctx, NOW);
+        bench.wait("Không lấy được danh sách mùa giải");
+        bench.http.site.lock().unwrap().ninja_down = false;
+        bench.click("Thử lại");
+        bench.wait("Conquerors of Wraeclast");
+    }
+
+    #[test]
+    fn changing_the_account_stops_the_old_refresh_and_keeps_its_history() {
+        let mut bench = Bench::opened("change", example());
+        bench.now = now_ms();
+        let store = Store::open(&bench.file).unwrap();
+        store
+            .set_setting("trade_blocked_until", &(bench.now + 600_000).to_string())
+            .unwrap();
+        bench.click("Tải lại");
+        bench.wait("Đang chờ trang giao dịch");
+        bench.click("Đổi");
+        bench.wait("Conquerors of Wraeclast"); // the list arrives although the old refresh waits ten minutes
+        bench.click("Hủy");
+        assert!(has(&bench.show(), "Đang chờ trang giao dịch"));
+        store.set_setting("trade_blocked_until", "0").unwrap();
+        bench.click("Đổi");
+        bench.wait("Lưu và tải kho");
+        bench.click("TenTaiKhoan#1234");
+        bench.retype("Khac#1");
+        bench.wait("Conquerors of Wraeclast");
+        bench.click("Lưu và tải kho"); // the warning was accepted before and is not asked again
+        bench.wait("Cập nhật ");
+        assert!(has(&bench.show(), "Khac#1 · Conquerors of Wraeclast"));
+        let count = |account| {
+            store
+                .history(
+                    store
+                        .profile(account, "Conquerors of Wraeclast")
+                        .unwrap()
+                        .id,
+                )
+                .unwrap()
+                .len()
+        };
+        assert_eq!((count("TenTaiKhoan#1234"), count("Khac#1")), (2, 1));
     }
 }
