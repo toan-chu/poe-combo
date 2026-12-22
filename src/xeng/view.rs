@@ -2,17 +2,23 @@
 
 use super::boxes::{self, INSIDE, boxed};
 use super::http::WebHttp;
+use super::icons::decode;
 use super::layout::{BAR, GAP, bento};
+use super::rows::Sort;
 use super::setup::{Choice, Setup};
-use super::store::{Point, Store};
+use super::store::{ListBox, Point, Store};
+use super::tables::{Clicked, Table, sale_height};
 use super::text::{Unit, countdown, day_and_hour, local_time};
 use super::value::Snapshot;
 use super::worker::{Connect, Event, Worker};
 use super::*;
 use crate::appearance::{self, GOLD, MUTED, RED};
 use eframe::egui::{
-    self, Align, Button, Label, Layout, Rect, RichText, ScrollArea, Sense, Ui, vec2,
+    self, Align, Button, Label, Layout, Margin, Rect, RichText, ScrollArea, Sense, TextEdit,
+    TextureFilter, TextureHandle, TextureOptions, Ui, load::SizedTexture, vec2,
 };
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,6 +34,7 @@ const UNIT: &str = "unit";
 /// The bar on top holds two lines of this height.
 const LINE: f32 = 26.0;
 const NOTICE: f32 = 28.0;
+const SEARCH: f32 = 194.0;
 
 const NOTHING_FOUND: &str = "Không thấy món nào. Kiểm tra tên tài khoản, mùa giải, kho đã để công khai và có đồ, hoặc đợi vài phút";
 const NO_PRICES: &str = "Chưa lấy được giá từ poe.ninja, lần tải này không được lưu";
@@ -76,6 +83,7 @@ impl XengPage {
         self.away_since = Some(now);
     }
 
+    #[cfg(test)]
     pub fn away_since(&self) -> Option<i64> {
         self.away_since
     }
@@ -104,6 +112,13 @@ impl XengPage {
     }
 }
 
+/// How the player has arranged one of the two lists.
+#[derive(Default)]
+struct Arranged {
+    folded: HashSet<String>,
+    sort: Sort,
+}
+
 /// Everything behind the page once its file is open.
 struct Desk {
     store: Store,
@@ -113,7 +128,14 @@ struct Desk {
     /// The refresh before `now`, to compare with.
     before: Option<Snapshot>,
     history: Vec<Point>,
+    /// The names behind the codes of asking prices.
+    names: HashMap<String, String>,
+    /// None for a picture that has not been fetched yet.
+    icons: RefCell<HashMap<String, Option<TextureHandle>>>,
     unit: Unit,
+    search: String,
+    listed: Arranged,
+    on_sale: Arranged,
     /// None while no refresh is running.
     progress: Option<Progress>,
     /// Why there are no new numbers, until the next refresh begins.
@@ -142,7 +164,12 @@ impl Desk {
             now: None,
             before: None,
             history: Vec::new(),
+            names: HashMap::new(),
+            icons: RefCell::default(),
             unit,
+            search: String::new(),
+            listed: Arranged::default(),
+            on_sale: Arranged::default(),
             progress: None,
             notice: None,
             setup: None,
@@ -163,13 +190,16 @@ impl Desk {
         }
     }
 
-    /// Reads the refreshes of the profile in use, the two newest with everything in them.
+    /// Reads what the store holds about the profile in use, all of it or nothing.
     fn load(&mut self) -> Answer<()> {
-        if let Some(profile) = &self.profile {
-            let now = self.store.snapshot(profile.id, 0)?;
-            let before = self.store.snapshot(profile.id, 1)?;
-            self.history = self.store.history(profile.id)?;
-            (self.now, self.before) = (now, before);
+        if let Some(Profile { id, league, .. }) = &self.profile {
+            let (now, before) = (self.store.snapshot(*id, 0)?, self.store.snapshot(*id, 1)?);
+            let listed = self.store.collapsed(*id, ListBox::List)?;
+            let on_sale = self.store.collapsed(*id, ListBox::Sale)?;
+            let names = self.store.currency_names(league)?;
+            self.history = self.store.history(*id)?;
+            (self.now, self.before, self.names) = (now, before, names);
+            (self.listed.folded, self.on_sale.folded) = (listed, on_sale);
         }
         Ok(())
     }
@@ -196,6 +226,7 @@ impl Desk {
         self.store.set_setting(WARNED, "1")?;
         self.profile = Some(profile);
         self.load()?;
+        self.search.clear();
         self.setup = None;
         self.refresh();
         Ok(())
@@ -245,7 +276,8 @@ impl Desk {
                         setup.listed(answer);
                     }
                 }
-                Event::IconSaved => {}
+                // Looks again for those it did not find so far.
+                Event::IconSaved => self.icons.get_mut().retain(|_, icon| icon.is_some()),
             }
         }
     }
@@ -297,13 +329,38 @@ impl Desk {
 
     /// Everything below the bar, which stays in place while this scrolls.
     fn bento_page(&mut self, ui: &mut Ui) {
-        let in_view = ui.available_size();
+        let (ctx, in_view) = (ui.ctx().clone(), ui.available_size());
         let page = ScrollArea::vertical().id_salt("page").auto_shrink(false);
         page.show(ui, |ui| {
             let (now, before) = (self.now.as_ref(), self.before.as_ref());
+            let rate = now.map_or(0.0, |now| now.chaos_per_divine);
+            let icons = |url: &str| self.icon(&ctx, url);
+            let list = Table {
+                now: now.map_or(&[], |now| &now.list),
+                before: before.map_or(&[], |before| &before.list),
+                collapsed: &self.listed.folded,
+                search: &self.search,
+                sort: self.listed.sort,
+                unit: self.unit,
+                rate,
+                old_rate: before.map_or(0.0, |before| before.chaos_per_divine),
+                names: &self.names,
+                icons: &icons,
+            };
+            let sale = Table {
+                now: now.map_or(&[], |now| &now.sale),
+                before: before.map_or(&[], |before| &before.sale),
+                collapsed: &self.on_sale.folded,
+                sort: self.on_sale.sort,
+                ..list
+            };
+
             let notes = now.map_or(0, |now| boxes::notes(now, before, self.unit).len());
-            let area = Rect::from_min_size(ui.cursor().min, in_view);
-            let at = bento(area, boxes::total_height(notes), 200.0);
+            let at = bento(
+                Rect::from_min_size(ui.cursor().min, in_view),
+                boxes::total_height(notes),
+                sale_height(sale.rows().rows.len()),
+            );
             boxed(ui, at.total, "total", INSIDE, |ui| {
                 boxes::total_box(ui, now, before, self.unit);
             });
@@ -312,20 +369,50 @@ impl Desk {
             });
             let mut unit = self.unit;
             boxed(ui, at.rate, "rate", INSIDE, |ui| {
-                let rate = now.map_or(0.0, |now| now.chaos_per_divine);
                 unit = boxes::rate_box(ui, rate, self.unit);
             });
-            boxed(ui, at.list, "list", INSIDE, |ui| {
-                boxes::title(ui, "Danh sách")
-            });
-            boxed(ui, at.sale, "sale", INSIDE, |ui| {
-                boxes::title(ui, "Đang treo bán · Merchant's Tab");
-            });
+            let (mut in_list, mut in_sale) = (Clicked::default(), Clicked::default());
+            boxed(ui, at.list, "list", INSIDE, |ui| in_list = list.list(ui));
+            boxed(ui, at.sale, "sale", INSIDE, |ui| in_sale = sale.sale(ui));
             // Without a widget of its own, since one would cover the boxes and take the pointer.
             ui.advance_cursor_after_rect(at.sale);
             ui.label(RichText::new(DISCLAIMER).size(12.0).color(MUTED));
+
             self.show_in(unit);
+            self.arrange(ListBox::List, in_list);
+            self.arrange(ListBox::Sale, in_sale);
         });
+    }
+
+    /// Does what the player clicked in one of the lists. Folded stashes are remembered.
+    fn arrange(&mut self, which: ListBox, clicked: Clicked) {
+        let arranged = match which {
+            ListBox::List => &mut self.listed,
+            ListBox::Sale => &mut self.on_sale,
+        };
+        if let Some(sort) = clicked.sort {
+            arranged.sort = sort;
+        }
+        if let (Some(stash), Some(profile)) = (clicked.stash, &self.profile) {
+            let fold = !arranged.folded.remove(&stash);
+            let done = self.store.set_collapsed(profile.id, which, &stash, fold);
+            if fold {
+                arranged.folded.insert(stash);
+            }
+            self.note(done);
+        }
+    }
+
+    /// The picture at an address, once the worker has put it in the store.
+    fn icon(&self, ctx: &egui::Context, url: &str) -> Option<SizedTexture> {
+        let mut icons = self.icons.borrow_mut();
+        let icon = icons.entry(url.to_owned()).or_insert_with(|| {
+            let picture = decode(&self.store.icon(url).ok()??)?;
+            // They are shown at a third of their size.
+            let smooth = TextureOptions::LINEAR.with_mipmap_mode(Some(TextureFilter::Linear));
+            Some(ctx.load_texture(url, picture, smooth))
+        });
+        icon.as_ref().map(SizedTexture::from_handle)
     }
 
     fn show_in(&mut self, unit: Unit) {
@@ -385,7 +472,17 @@ impl Desk {
         if matches!(self.progress, Some(Progress::Waiting { .. })) {
             ui.ctx().request_repaint_after(Duration::from_secs(1));
         }
-        ui.add(Label::new(RichText::new(text).size(13.0).color(color)).truncate());
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let search = TextEdit::singleline(&mut self.search)
+                .hint_text("Tên vật phẩm hoặc kho")
+                .desired_width(SEARCH)
+                .margin(Margin::symmetric(8, 3));
+            ui.add(search);
+            ui.label(RichText::new("Tìm").color(MUTED));
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.add(Label::new(RichText::new(text).size(13.0).color(color)).truncate());
+            });
+        });
     }
 }
 
@@ -1128,5 +1225,330 @@ mod tests {
         let all = bench.show();
         let total = find(&all, "30,368,700 Chaos Orb");
         assert!(!total.elided && total.rect.right() <= 16.0 + 300.0 - INSIDE.x);
+    }
+
+    use eframe::egui;
+
+    fn wheel(bench: &mut Bench, at: egui::Pos2, turns: usize) {
+        for _ in 0..turns {
+            let (unit, phase, source) = (
+                egui::MouseWheelUnit::Point,
+                egui::TouchPhase::Move,
+                egui::MouseWheelSource::Wheel,
+            );
+            let turn = Input::MouseWheel {
+                unit,
+                delta: vec2(0.0, -60.0),
+                phase,
+                source,
+                modifiers: Modifiers::NONE,
+            };
+            bench.frame(vec![Input::PointerMoved(at), turn]);
+        }
+        for _ in 0..20 {
+            bench.frame(vec![]);
+        }
+    }
+
+    /// Scrolls the page itself to its end, with the pointer over the left column.
+    fn bottom(bench: &mut Bench) -> Vec<Seen> {
+        wheel(bench, pos2(100.0, 400.0), 20);
+        bench.show()
+    }
+
+    #[test]
+    fn both_lists_show_the_example_at_three_sizes() {
+        for size in [vec2(920.0, 600.0), vec2(1040.0, 700.0), vec2(1500.0, 950.0)] {
+            let mut bench = Bench::opened(&format!("lists-{}", size.x), example());
+            bench.size = size;
+            let whole = |all: &[Seen], text: &str| {
+                let seen = find(all, text);
+                assert!(
+                    !seen.elided && seen.rect.right() <= size.x - 16.0,
+                    "{text} at {size:?}"
+                );
+            };
+            let all = bench.show();
+            for text in [
+                "6 dòng",
+                "Tổng giá ▼",
+                "▼ Quad 1",
+                "72.4",
+                "Kalandra's Touch Ring",
+                "—",
+                "▼ Currency",
+                "55.88",
+                "0.00333",
+            ] {
+                whole(&all, text);
+            }
+            if size.y >= 700.0 {
+                assert!(find(&all, "Đang treo bán · Merchant's Tab").rect.bottom() <= size.y);
+            }
+            let all = bottom(&mut bench);
+            for text in [
+                "Tổng 17.54 Divine Orb · 4 món",
+                "▼ Shop 1",
+                "17.13",
+                "40 Exalted Orb",
+                "0.133",
+                "▼ Shop 2",
+                "10 Chaos Orb",
+                "0.407",
+            ] {
+                whole(&all, text);
+            }
+            assert!(has(
+                &all,
+                "Sản phẩm này không liên kết với Grinding Gear Games"
+            ));
+            assert!(!has(&all, "use of"), "egui reports two parts sharing an id");
+        }
+    }
+
+    #[test]
+    fn the_unit_changes_both_lists_but_never_the_asking_price() {
+        let mut bench = Bench::opened("ask", example());
+        bench.click("Chaos Orb");
+        let all = bench.show();
+        for text in ["1,781.04", "1,374.6"] {
+            find(&all, text);
+        }
+        let all = bottom(&mut bench);
+        for text in [
+            "Tổng 431.48 Chaos Orb · 4 món",
+            "12 Divine Orb",
+            "295.2",
+            "40 Exalted Orb",
+        ] {
+            find(&all, text);
+        }
+    }
+
+    #[test]
+    fn names_carry_the_colors_of_the_game() {
+        let mut bench = Bench::opened("colors", example());
+        let mut all = bench.show();
+        all.extend(bottom(&mut bench));
+        for (text, color) in [
+            ("Kalandra's Touch Ring", [0xAF, 0x60, 0x25]),
+            ("Kraken Spiral Stellar Amulet", [0xFF, 0xFF, 0x77]),
+            ("Glowing Emerald of Haste", [0x88, 0x88, 0xFF]),
+            ("Storm Grasp Heavy Belt", [0xC8, 0xC8, 0xC8]),
+        ] {
+            assert_eq!(
+                find(&all, text).color,
+                Color32::from_rgb(color[0], color[1], color[2]),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_vanished_stash_is_struck_through_at_its_last_value_and_an_unnamed_one_has_a_label() {
+        let mut saved = example().unwrap();
+        saved[1].list[5].stash = String::new();
+        let mut bench = Bench::opened("gone", Some(saved));
+        let all = bench.show();
+        find(&all, "▼ (không tên)");
+        for text in ["▼ Dump 1", "0.386"] {
+            let seen = find(&all, text);
+            assert!(seen.struck && seen.color == FADED, "{text}");
+        }
+        assert!(!find(&all, "▼ Currency").struck);
+        find(&all, "6 dòng"); // the vanished stash is not counted
+    }
+
+    #[test]
+    fn a_near_price_carries_its_mark() {
+        let mut saved = example().unwrap();
+        saved[1].list[4].approximate = true;
+        let all = Bench::opened("near", Some(saved)).show();
+        assert_eq!(all.iter().filter(|seen| seen.text == "≈ 8.9").count(), 2);
+        assert_eq!(
+            all.iter().filter(|seen| seen.text.starts_with('≈')).count(),
+            2
+        );
+    }
+
+    #[test]
+    fn a_folded_stash_stays_folded_and_a_search_looks_inside() {
+        let mut bench = Bench::opened("fold", example());
+        bench.click("▼ Currency");
+        bench.restart();
+        let all = bench.show();
+        assert!(has(&all, "▶ Currency") && has(&all, "55.88") && !has(&all, "Exalted Orb"));
+        bench.click("Tên vật phẩm hoặc kho");
+        bench.retype("exalted");
+        let all = bench.show();
+        for text in [
+            "1 dòng khớp · 3 Divine Orb",
+            "▼ Currency",
+            "Exalted Orb",
+            "128.28 Divine Orb",
+        ] {
+            find(&all, text);
+        }
+        assert!(!has(&all, "Kalandra's Touch"));
+        find(&bottom(&mut bench), "Không có món nào khớp");
+        bench.restart();
+        assert!(!has(&bench.show(), "Exalted Orb"));
+    }
+
+    #[test]
+    fn a_column_head_sorts_inside_each_stash() {
+        let mut bench = Bench::opened("sort", example());
+        let above =
+            |all: &[Seen], a: &str, b: &str| find(all, a).rect.top() < find(all, b).rect.top();
+        assert!(above(
+            &bench.show(),
+            "Kalandra's Touch Ring",
+            "Eshtera's Path Ring"
+        ));
+        bench.click("Vật phẩm");
+        let all = bench.show();
+        find(&all, "Vật phẩm ▲");
+        assert!(
+            above(&all, "Eshtera's Path Ring", "Kalandra's Touch Ring")
+                && above(&all, "▼ Quad 1", "▼ Currency")
+        );
+    }
+
+    #[test]
+    fn two_thousand_lines_draw_only_what_is_visible_and_the_wheel_moves_the_list_first() {
+        let mut saved = example().unwrap();
+        saved[1].list = (0..2_000)
+            .map(|n| {
+                line(
+                    &format!("Kho {}", n % 20),
+                    &format!("Orb {n}"),
+                    "",
+                    Rarity::Other,
+                    1,
+                    Some(1.0),
+                )
+            })
+            .collect();
+        let mut bench = Bench::opened("many", Some(saved));
+        let first = bench.show();
+        assert!(first.len() < 200, "{} texts", first.len());
+        wheel(&mut bench, pos2(700.0, 400.0), 5);
+        let all = bench.show();
+        assert!(
+            !has(&all, "Orb 0")
+                || find(&all, "Orb 0").rect.top() < find(&first, "Orb 0").rect.top()
+        );
+        assert_eq!(
+            find(&all, "Danh sách").rect.top(),
+            find(&first, "Danh sách").rect.top()
+        );
+    }
+
+    #[test]
+    fn icons_come_from_the_file_and_a_missing_one_leaves_an_empty_frame() {
+        let mut saved = example().unwrap();
+        saved[1].list[3].icon_url = "https://assets.poe.ninja/d.webp".into();
+        saved[1].list[4].icon_url = "https://assets.poe.ninja/c.webp".into(); // not fetched yet
+        let mut bench = Bench::new("icons", Some(saved));
+        Store::open(&bench.file)
+            .unwrap()
+            .save_icon("https://assets.poe.ninja/d.webp", &webp())
+            .unwrap();
+        bench.page.opened(&bench.ctx, NOW);
+        bench.show();
+        let loaded = bench
+            .ctx
+            .tex_manager()
+            .read()
+            .allocated()
+            .filter(|(_, texture)| texture.name.contains("assets.poe.ninja"))
+            .count();
+        assert_eq!(loaded, 1);
+        let all = bench.show();
+        assert_eq!(
+            find(&all, "Kalandra's Touch Ring").rect.left().round(),
+            find(&all, "Eshtera's Path Ring").rect.left().round()
+        );
+    }
+
+    #[test]
+    fn an_empty_merchants_tab_says_so_and_no_english_slips_in() {
+        let mut saved = example().unwrap();
+        saved[1].sale.clear();
+        let mut bench = Bench::opened("words", Some(saved));
+        let mut all = bench.show();
+        all.extend(bottom(&mut bench));
+        find(&all, "Chưa treo món nào trong Merchant's Tab");
+        for word in [
+            "stash", "refresh", "league", "search", "total", "price", "item", "loading", "error",
+            "public",
+        ] {
+            let found = all.iter().find(|seen| {
+                seen.text
+                    .to_lowercase()
+                    .split(|c: char| !c.is_alphanumeric())
+                    .any(|part| part == word)
+            });
+            assert!(
+                found.is_none(),
+                "{word}: {:?}",
+                found.map(|seen| &seen.text)
+            );
+        }
+    }
+
+    #[test]
+    fn a_search_also_adds_up_what_is_on_sale() {
+        let mut bench = Bench::opened("search-sale", example());
+        bench.click("Tên vật phẩm hoặc kho");
+        bench.retype("ring");
+        find(&bottom(&mut bench), "Tổng 5 Divine Orb · 1 món khớp");
+    }
+
+    #[test]
+    fn an_asking_price_nobody_can_convert_is_counted_beside_the_total() {
+        let mut saved = example().unwrap();
+        saved[1].sale[0].ask = Some(Ask {
+            amount: 3.0,
+            currency: "mirror-shard".into(),
+        });
+        saved[1].sale[0].unit = None;
+        let mut bench = Bench::opened("unknown", Some(saved));
+        let all = bottom(&mut bench);
+        find(&all, "3 mirror-shard");
+        find(
+            &all,
+            "Tổng 5.54 Divine Orb · 4 món · 1 món chưa quy đổi được",
+        );
+    }
+
+    #[test]
+    fn another_account_brings_only_its_own_items() {
+        let mut bench = Bench::new("replace", None);
+        let mut store = Store::open(&bench.file).unwrap();
+        for (account, name) in [("Mot#1", "Divine Orb"), ("Hai#2", "Chaos Orb")] {
+            let profile = store.profile(account, "Conquerors of Wraeclast").unwrap();
+            let one = Snapshot {
+                finished_at: NOW - MINUTE,
+                chaos_per_divine: 24.6,
+                list: vec![line(account, name, "", Rarity::Other, 7, Some(1.0))],
+                ..Default::default()
+            };
+            store.save_snapshot(profile.id, "trade", &one).unwrap();
+            store
+                .set_setting("profile", &profile.id.to_string())
+                .unwrap();
+        }
+        bench.page.opened(&bench.ctx, NOW);
+        let all = bench.show();
+        assert!(has(&all, "▼ Hai#2") && !has(&all, "Mot#1"));
+        bench.http.site.lock().unwrap().items.clear();
+        bench.click("Đổi");
+        bench.click("Hai#2");
+        bench.retype("Mot#1");
+        bench.click("Tôi đã hiểu");
+        bench.click("Lưu và tải kho");
+        let all = bench.show();
+        assert!(has(&all, "▼ Mot#1") && !has(&all, "Hai#2"));
     }
 }

@@ -16,7 +16,8 @@ pub const FADED: Color32 = Color32::from_rgb(118, 128, 139);
 /// Between the frame of a box and what is inside.
 pub const INSIDE: Vec2 = vec2(14.0, 12.0);
 
-const TITLE: f32 = 28.0;
+/// The line with the title of a box.
+pub const TITLE: f32 = 28.0;
 const AMOUNT: f32 = 36.0;
 const CHANGE: f32 = 20.0;
 const NOTE: f32 = 17.0;
@@ -185,6 +186,11 @@ pub fn chart_box(ui: &mut Ui, history: &[Point], unit: Unit) {
             [point.finished_at as f64, worth]
         })
         .collect();
+    let amounts = || points.iter().map(|[_, amount]| *amount);
+    let (lowest, highest) = (
+        amounts().fold(f64::INFINITY, f64::min),
+        amounts().fold(f64::NEG_INFINITY, f64::max),
+    );
     let axis = |hints: AxisHints<'static>| {
         hints
             .tick_label_color(MUTED)
@@ -214,10 +220,7 @@ pub fn chart_box(ui: &mut Ui, history: &[Point], unit: Unit) {
         .custom_x_axes(vec![axis(times)])
         .custom_y_axes(vec![axis(amounts)])
         .x_grid_spacer(move |_| time_marks(first, last, one_day))
-        .y_grid_spacer(|input| {
-            let (from, to) = input.bounds;
-            marks_between((from, to), round_step(to - from), 0.0)
-        })
+        .y_grid_spacer(move |input| amount_marks(lowest, highest, input.bounds))
         .label_formatter(move |hover| match hover {
             HoverPosition::NearDataPoint { position, .. } => Some(format!(
                 "{}\n{} {}",
@@ -260,6 +263,17 @@ fn time_step(span: f64, one_day: bool) -> f64 {
         .into_iter()
         .find(|step| *step >= least)
         .unwrap_or(least)
+}
+
+/// Up to four marks between the lowest and the highest amount, where there is room for them.
+fn amount_marks(lowest: f64, highest: f64, bounds: (f64, f64)) -> Vec<GridMark> {
+    let step = round_step(bounds.1 - bounds.0);
+    let marks = marks_between((lowest, highest), step, 0.0);
+    if marks.is_empty() {
+        marks_between(bounds, step, 0.0)
+    } else {
+        marks
+    }
 }
 
 /// Up to three marks between the first and the last refresh.
@@ -322,6 +336,17 @@ mod tests {
         let marks = marks_between((393.0, 427.0), 10.0, 0.0);
         let values: Vec<f64> = marks.iter().map(|mark| mark.value).collect();
         assert_eq!(values, [400.0, 410.0, 420.0]);
+    }
+
+    #[test]
+    fn amounts_are_marked_within_the_data_unless_nothing_changed() {
+        let marks = |lowest, highest, bounds| {
+            let marks = amount_marks(lowest, highest, bounds);
+            marks.iter().map(|mark| mark.value).collect::<Vec<_>>()
+        };
+        let climbing = marks(799.0, 858.0, (796.0, 861.0));
+        assert_eq!(climbing, [800.0, 820.0, 840.0]);
+        assert_eq!(marks(48.3, 48.3, (47.8, 48.8)), [48.0, 48.25, 48.5, 48.75]);
     }
 
     #[test]

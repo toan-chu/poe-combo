@@ -14,6 +14,7 @@ pub mod prices;
 pub mod rows;
 pub mod setup;
 pub mod store;
+pub mod tables;
 pub mod text;
 pub mod trade;
 pub mod value;
