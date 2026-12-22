@@ -464,6 +464,12 @@ mod tests {
             "leaving the app must not wait for the trade site"
         );
         assert!(store.history(profile.id).unwrap().is_empty());
+        drop(store);
+        // The thread closes the file on its own time.
+        while std::fs::remove_file(&file).is_err() && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!file.exists());
     }
 
     #[test]

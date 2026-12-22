@@ -493,6 +493,11 @@ mod tests {
         folder.join("PoECombo").join("xengpoe.db")
     }
 
+    /// With both of its folders.
+    fn remove(file: &Path) {
+        std::fs::remove_dir_all(file.ancestors().nth(2).unwrap()).unwrap();
+    }
+
     fn line(stash: &str, name: &str, quantity: u32, unit: Option<f64>) -> Line {
         Line {
             stash: stash.into(),
@@ -563,7 +568,7 @@ mod tests {
             }]
         );
         drop(store);
-        std::fs::remove_file(file).unwrap();
+        remove(&file);
     }
 
     #[test]
@@ -700,7 +705,7 @@ mod tests {
                 .unwrap()
                 .starts_with("not a database")
         );
-        std::fs::remove_file(file).unwrap();
+        remove(&file);
         // SQLite would quietly keep everything in a temporary file.
         assert!(matches!(
             Store::open(Path::new("")),
@@ -718,6 +723,6 @@ mod tests {
             panic!("the newer file was opened")
         };
         assert_eq!(reason, "file này của bản ứng dụng mới hơn");
-        std::fs::remove_file(file).unwrap();
+        remove(&file);
     }
 }
