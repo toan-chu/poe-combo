@@ -7,8 +7,10 @@
 pub mod fake;
 pub mod http;
 pub mod limiter;
+pub mod prices;
 pub mod text;
 pub mod trade;
+pub mod value;
 
 pub type Answer<T> = Result<T, SourceError>;
 
