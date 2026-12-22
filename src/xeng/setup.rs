@@ -1,10 +1,13 @@
 //! Asks whose stash to read, and warns before the player shows it to everyone.
 
+use super::boxes::line;
 use super::*;
 use crate::appearance::{self, GOLD, MUTED, RED};
-use eframe::egui::{self, Align, Button, ComboBox, Label, Layout, RichText, TextEdit, Ui, vec2};
+use eframe::egui::{Align, Button, ComboBox, Label, Layout, RichText, TextEdit, Ui, vec2};
 
 const WIDTH: f32 = 660.0;
+const MARGIN: i8 = 20;
+const LABEL: f32 = 124.0;
 const FIELD: f32 = 330.0;
 const WARNINGS: [&str; 4] = [
     "Ai cũng xem được đồ trong đó trên trang giao dịch, kèm tên tài khoản của bạn.",
@@ -21,6 +24,8 @@ pub struct Setup {
     pub understood: bool,
     /// None while the list is still on its way.
     pub leagues: Option<Answer<Vec<String>>>,
+    /// Why the last try to save failed.
+    pub problem: Option<String>,
 }
 
 /// What the player decided in this frame.
@@ -45,64 +50,68 @@ impl Setup {
 
     /// `can_cancel` is false for the very first account.
     pub fn show(&mut self, ui: &mut Ui, can_cancel: bool) -> Choice {
-        let mut choice = Choice::None;
-        appearance::settings_panel()
-            .inner_margin(20)
-            .show(ui, |ui| {
-                ui.set_width(WIDTH.min(ui.available_width()));
-                egui::Grid::new("whose stash")
-                    .num_columns(2)
-                    .spacing(vec2(16.0, 10.0))
-                    .show(ui, |ui| {
-                        ui.label("Tên tài khoản");
-                        ui.add(
-                            TextEdit::singleline(&mut self.account)
-                                .hint_text("TenTaiKhoan#1234")
-                                .desired_width(FIELD)
-                                .char_limit(100),
-                        );
-                        ui.end_row();
-                        ui.label("Mùa giải");
-                        ui.horizontal(|ui| {
-                            if self.season(ui) {
-                                choice = Choice::Retry;
-                            }
-                        });
-                        ui.end_row();
-                    });
-                ui.add_space(12.0);
-                ui.label(
-                    RichText::new("Trước khi để kho ở chế độ công khai")
-                        .font(appearance::heading_vi(20.0))
-                        .color(GOLD),
-                );
-                for warning in WARNINGS {
-                    ui.horizontal_top(|ui| {
-                        ui.label("·");
-                        ui.add(Label::new(warning).wrap());
-                    });
-                }
-                ui.add_space(12.0);
-                ui.horizontal(|ui| {
-                    ui.checkbox(&mut self.understood, "Tôi đã hiểu");
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let account = self.account.trim();
-                        let ready =
-                            self.understood && !account.is_empty() && !self.league.is_empty();
-                        let save = appearance::primary("Lưu và tải kho");
-                        if ui.add_enabled(ready, save).clicked() {
-                            choice = Choice::Save {
-                                account: account.to_owned(),
-                                league: self.league.clone(),
-                            };
-                        }
-                        let cancel = Button::new("Hủy").min_size(vec2(80.0, 36.0));
-                        if can_cancel && ui.add(cancel).clicked() {
-                            choice = Choice::Cancel;
-                        }
-                    });
-                });
+        let width = WIDTH.min(ui.available_width() - 2.0 * f32::from(MARGIN));
+        let beside = (ui.available_width() - width) / 2.0 - f32::from(MARGIN);
+        let form = ui.horizontal_top(|ui| {
+            ui.add_space(beside);
+            let panel = appearance::settings_panel().inner_margin(MARGIN);
+            let form = panel.show(ui, |ui| {
+                ui.set_width(width);
+                ui.vertical(|ui| self.form(ui, can_cancel)).inner
             });
+            form.inner
+        });
+        form.inner
+    }
+
+    fn form(&mut self, ui: &mut Ui, can_cancel: bool) -> Choice {
+        let mut choice = Choice::None;
+        field(ui, "Tên tài khoản", |ui| {
+            let account = TextEdit::singleline(&mut self.account)
+                .hint_text("TenTaiKhoan#1234")
+                .desired_width(FIELD)
+                .char_limit(100);
+            ui.add(account);
+        });
+        field(ui, "Mùa giải", |ui| {
+            if self.season(ui) {
+                choice = Choice::Retry;
+            }
+        });
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new("Trước khi để kho ở chế độ công khai")
+                .font(appearance::heading_vi(20.0))
+                .color(GOLD),
+        );
+        for warning in WARNINGS {
+            ui.horizontal_top(|ui| {
+                ui.label("·");
+                ui.add(Label::new(warning).wrap());
+            });
+        }
+        if let Some(problem) = &self.problem {
+            ui.label(RichText::new(problem).color(RED));
+        }
+        ui.add_space(4.0);
+        line(ui, 36.0, |ui| {
+            ui.checkbox(&mut self.understood, "Tôi đã hiểu");
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let account = self.account.trim();
+                let ready = self.understood && !account.is_empty() && !self.league.is_empty();
+                let save = appearance::primary("Lưu và tải kho");
+                if ui.add_enabled(ready, save).clicked() {
+                    choice = Choice::Save {
+                        account: account.to_owned(),
+                        league: self.league.clone(),
+                    };
+                }
+                let cancel = Button::new("Hủy").min_size(vec2(80.0, 36.0));
+                if can_cancel && ui.add(cancel).clicked() {
+                    choice = Choice::Cancel;
+                }
+            });
+        });
         choice
     }
 
@@ -129,6 +138,16 @@ impl Setup {
         ui.label(RichText::new("Không lấy được danh sách mùa giải").color(RED));
         ui.button("Thử lại").clicked()
     }
+}
+
+/// One line of the form. The fields start below each other.
+fn field(ui: &mut Ui, label: &str, contents: impl FnOnce(&mut Ui)) {
+    line(ui, 30.0, |ui| {
+        let start = ui.cursor().left() + LABEL;
+        ui.label(label);
+        ui.add_space(start - ui.cursor().left());
+        contents(ui);
+    });
 }
 
 #[cfg(test)]

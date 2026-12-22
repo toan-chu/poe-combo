@@ -1,0 +1,344 @@
+//! The frame of a box, and the boxes with the total, its history and the exchange rate.
+
+use super::rows::vanished;
+use super::store::Point;
+use super::text::{Unit, change, day_and_hour, difference, local_time, midnight, number};
+use super::value::{Line, Snapshot, total, unpriced};
+use crate::appearance::{self, GOLD, GREEN, LINE, MUTED, RED, TEXT};
+use eframe::egui::{
+    Align, Button, Color32, FontId, Label, Layout, Rangef, Rect, RichText, Sense, StrokeKind, Ui,
+    UiBuilder, Vec2, vec2,
+};
+use egui_plot::{AxisHints, GridMark, HoverPosition, Plot, PlotPoints, Points};
+
+/// A stash that is no longer there.
+pub const FADED: Color32 = Color32::from_rgb(118, 128, 139);
+/// Between the frame of a box and what is inside.
+pub const INSIDE: Vec2 = vec2(14.0, 12.0);
+
+const TITLE: f32 = 28.0;
+const AMOUNT: f32 = 36.0;
+const CHANGE: f32 = 20.0;
+const NOTE: f32 = 17.0;
+
+/// Stands for an amount nobody knows.
+pub const UNKNOWN: &str = "—";
+
+/// One box at an exact place. Nothing inside can push the rest of the page around.
+pub fn boxed(ui: &mut Ui, place: Rect, name: &str, margin: Vec2, contents: impl FnOnce(&mut Ui)) {
+    let look = appearance::settings_panel();
+    ui.painter().rect(
+        place,
+        look.corner_radius,
+        look.fill,
+        look.stroke,
+        StrokeKind::Inside,
+    );
+    // Two boxes without a name of their own would mix up what they remember.
+    let inside = UiBuilder::new()
+        .id_salt(name)
+        .max_rect(place.shrink2(margin));
+    let mut inside = ui.new_child(inside);
+    inside.spacing_mut().item_spacing.y = 0.0;
+    contents(&mut inside);
+}
+
+/// One line of an exact height, so a box keeps its size whatever the fonts on this computer.
+pub fn line(ui: &mut Ui, height: f32, contents: impl FnOnce(&mut Ui)) {
+    let size = vec2(ui.available_width(), height);
+    let (place, _) = ui.allocate_exact_size(size, Sense::hover());
+    let inside = UiBuilder::new()
+        .max_rect(place)
+        .layout(Layout::left_to_right(Align::Center));
+    contents(&mut ui.new_child(inside));
+}
+
+pub fn title(ui: &mut Ui, text: &str) {
+    let font = appearance::heading_vi(20.0);
+    ui.label(RichText::new(text).font(font).color(GOLD));
+}
+
+/// What a stash is called on the page. The game lets a player leave the name empty.
+pub fn stash_name(name: &str) -> &str {
+    if name.trim().is_empty() {
+        "(không tên)"
+    } else {
+        name
+    }
+}
+
+fn text_line(ui: &mut Ui, height: f32, text: RichText) {
+    line(ui, height, |ui| {
+        ui.add(Label::new(text).truncate());
+    });
+}
+
+fn small(text: impl Into<String>) -> RichText {
+    RichText::new(text).size(12.0).color(MUTED)
+}
+
+/// The height of the box with the total when it carries this many notes.
+pub fn total_height(notes: usize) -> f32 {
+    2.0 * INSIDE.y + TITLE + AMOUNT + CHANGE + NOTE * (1 + notes) as f32
+}
+
+/// What the total leaves out. True marks the stashes that vanished since the refresh before.
+pub fn notes(now: &Snapshot, before: Option<&Snapshot>, unit: Unit) -> Vec<(String, bool)> {
+    let mut notes = Vec::new();
+    let unknown = unpriced(&now.list);
+    if unknown > 0 {
+        notes.push((
+            format!("{unknown} món chưa có giá, không tính vào tổng"),
+            false,
+        ));
+    }
+    if now.missing > 0 {
+        notes.push((format!("Thiếu {} món", now.missing), false));
+    }
+    if let Some(before) = before {
+        let gone = vanished(&now.list, &before.list);
+        if !gone.is_empty() {
+            let lines = before.list.iter();
+            let worth: f64 = lines
+                .filter(|line| gone.contains(&line.stash.as_str()))
+                .filter_map(Line::value)
+                .sum();
+            let worth = amount(worth, before.chaos_per_divine, unit);
+            let names: Vec<&str> = gone.into_iter().map(stash_name).collect();
+            notes.push((format!("{} {worth}", names.join(", ")), true));
+        }
+    }
+    notes
+}
+
+/// An amount with its unit, such as `412.6 Divine Orb`.
+pub fn amount(divine: f64, chaos_per_divine: f64, unit: Unit) -> String {
+    let value = number(unit.convert(divine, chaos_per_divine));
+    format!("{value} {}", unit.label())
+}
+
+pub fn total_box(ui: &mut Ui, now: Option<&Snapshot>, before: Option<&Snapshot>, unit: Unit) {
+    line(ui, TITLE, |ui| title(ui, "Tổng giá trị"));
+    let priced = now.filter(|now| now.chaos_per_divine > 0.0);
+    let worth = |of: &Snapshot| amount(total(&of.list), of.chaos_per_divine, unit);
+    line(ui, AMOUNT, |ui| {
+        let text = priced.map_or_else(|| UNKNOWN.to_owned(), worth);
+        as_large_as_fits(ui, text, 27.0);
+    });
+    match (priced, before) {
+        (Some(now), Some(before)) => {
+            let value = |of: &Snapshot| unit.convert(total(&of.list), of.chaos_per_divine);
+            let (now, then) = (value(now), value(before));
+            let color = match difference(now, then) {
+                more if more > 0.0 => GREEN,
+                less if less < 0.0 => RED,
+                _ => MUTED,
+            };
+            let text = RichText::new(change(now, then)).size(15.0).color(color);
+            text_line(ui, CHANGE, text);
+            let time = local_time(before.finished_at);
+            text_line(
+                ui,
+                NOTE,
+                small(format!("Lần trước {}, {time}", worth(before))),
+            );
+        }
+        (Some(_), None) => text_line(ui, NOTE, small("Chưa có lần trước để so sánh")),
+        (None, _) => {}
+    }
+    for (text, gone) in now.map_or_else(Vec::new, |now| notes(now, before, unit)) {
+        let text = small(text);
+        let text = if gone {
+            text.color(FADED).strikethrough()
+        } else {
+            text
+        };
+        text_line(ui, NOTE, text);
+    }
+}
+
+/// A sum is worth nothing with its last digits cut off, so a long one is written smaller.
+fn as_large_as_fits(ui: &mut Ui, text: String, size: f32) {
+    let font = FontId::proportional(size);
+    let width = ui
+        .painter()
+        .layout_no_wrap(text.clone(), font, TEXT)
+        .size()
+        .x;
+    let size = (size * ui.available_width() / width).floor().min(size);
+    ui.add(Label::new(RichText::new(text).size(size).color(TEXT)).extend());
+}
+
+/// The total after every refresh, each at its own exchange rate.
+pub fn chart_box(ui: &mut Ui, history: &[Point], unit: Unit) {
+    line(ui, TITLE, |ui| title(ui, "Biểu đồ"));
+    let [first, .., last] = history else {
+        text_line(ui, NOTE, small("Cần ít nhất 2 lần tải để vẽ biểu đồ"));
+        return;
+    };
+    let (first, last) = (first.finished_at, last.finished_at);
+    let one_day = day_and_hour(first).0 == day_and_hour(last).0;
+    let points: Vec<[f64; 2]> = history
+        .iter()
+        .map(|point| {
+            let worth = unit.convert(point.total_divine, point.chaos_per_divine);
+            [point.finished_at as f64, worth]
+        })
+        .collect();
+    let axis = |hints: AxisHints<'static>| {
+        hints
+            .tick_label_color(MUTED)
+            .tick_label_font(FontId::proportional(12.0))
+    };
+    let times = AxisHints::new_x()
+        .label_spacing(Rangef::new(30.0, 40.0))
+        .formatter(move |mark, _| {
+            let (day, hour) = day_and_hour(mark.value as i64);
+            if one_day { hour } else { day }
+        });
+    let amounts = AxisHints::new_y()
+        .label_spacing(Rangef::new(15.0, 22.0))
+        .formatter(|mark, _| number(mark.value));
+    // Without dragging and zooming the wheel keeps scrolling the page.
+    Plot::new("history")
+        .height(ui.available_height())
+        .sense(Sense::hover())
+        .allow_drag(false)
+        .allow_zoom(false)
+        .allow_scroll(false)
+        .allow_boxed_zoom(false)
+        .allow_axis_zoom_drag(false)
+        .allow_double_click_reset(false)
+        .show_crosshair(false)
+        .grid_color(LINE)
+        .custom_x_axes(vec![axis(times)])
+        .custom_y_axes(vec![axis(amounts)])
+        .x_grid_spacer(move |_| time_marks(first, last, one_day))
+        .y_grid_spacer(|input| {
+            let (from, to) = input.bounds;
+            marks_between((from, to), round_step(to - from), 0.0)
+        })
+        .label_formatter(move |hover| match hover {
+            HoverPosition::NearDataPoint { position, .. } => Some(format!(
+                "{}\n{} {}",
+                local_time(position.x as i64),
+                number(position.y),
+                unit.label()
+            )),
+            HoverPosition::Elsewhere { .. } => None,
+        })
+        .show(ui, |plot| {
+            plot.line(egui_plot::Line::new("", PlotPoints::from(points.clone())).color(GOLD));
+            plot.points(Points::new("", points).radius(3.0).color(GOLD));
+        });
+}
+
+const MINUTE: f64 = 60_000.0;
+const DAY: f64 = 1_440.0 * MINUTE;
+
+/// A round number that puts up to four marks into `span`.
+fn round_step(span: f64) -> f64 {
+    let least = (span / 4.0).max(1e-9);
+    let power = 10f64.powf(least.log10().floor());
+    [1.0, 2.0, 2.5, 5.0]
+        .map(|digit| digit * power)
+        .into_iter()
+        .find(|step| *step >= least)
+        .unwrap_or(10.0 * power)
+}
+
+/// Even times of the clock while everything happened within one day, and whole days otherwise.
+fn time_step(span: f64, one_day: bool) -> f64 {
+    let (unit, steps) = if one_day {
+        (MINUTE, [1.0, 5.0, 10.0, 30.0, 60.0, 180.0, 360.0, 720.0])
+    } else {
+        (DAY, [1.0, 2.0, 7.0, 14.0, 30.0, 90.0, 180.0, 365.0])
+    };
+    let least = span / 3.0;
+    steps
+        .map(|step| step * unit)
+        .into_iter()
+        .find(|step| *step >= least)
+        .unwrap_or(least)
+}
+
+/// Up to three marks between the first and the last refresh.
+fn time_marks(first: i64, last: i64, one_day: bool) -> Vec<GridMark> {
+    let (from, to) = (first as f64, last as f64);
+    let step = time_step(to - from, one_day);
+    marks_between((from, to), step, midnight(first) as f64)
+}
+
+/// Every mark within the bounds, counted from `start`.
+fn marks_between((from, to): (f64, f64), step_size: f64, start: f64) -> Vec<GridMark> {
+    let first = ((from - start) / step_size).ceil() as i64;
+    let last = ((to - start) / step_size).floor() as i64;
+    (first..=last)
+        .map(|index| GridMark {
+            value: start + index as f64 * step_size,
+            step_size,
+        })
+        .collect()
+}
+
+/// Shows the exchange rate and returns the unit the player wants everything in.
+pub fn rate_box(ui: &mut Ui, chaos_per_divine: f64, unit: Unit) -> Unit {
+    let mut wanted = unit;
+    line(ui, TITLE, |ui| {
+        title(ui, "Tỷ giá");
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.spacing_mut().button_padding.y = 3.0;
+            for choice in [Unit::Chaos, Unit::Divine] {
+                let button = Button::selectable(choice == unit, choice.label());
+                if ui.add(button.min_size(vec2(0.0, 26.0))).clicked() {
+                    wanted = choice;
+                }
+            }
+        });
+    });
+    let known = |rate: f64| {
+        if chaos_per_divine > 0.0 {
+            number(rate)
+        } else {
+            UNKNOWN.into()
+        }
+    };
+    let text = format!("1 Divine Orb = {} Chaos Orb", known(chaos_per_divine));
+    text_line(ui, 22.0, RichText::new(text).color(TEXT));
+    let text = format!("1 Chaos Orb = {} Divine Orb", known(1.0 / chaos_per_divine));
+    text_line(ui, 18.0, small(text));
+    wanted
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_marks_of_the_chart_are_round_and_few() {
+        for (span, step) in [(82.0, 25.0), (33.0, 10.0), (0.02, 0.005), (150.0, 50.0)] {
+            assert!((round_step(span) / step - 1.0).abs() < 1e-9, "{span}");
+        }
+        let marks = marks_between((393.0, 427.0), 10.0, 0.0);
+        let values: Vec<f64> = marks.iter().map(|mark| mark.value).collect();
+        assert_eq!(values, [400.0, 410.0, 420.0]);
+    }
+
+    #[test]
+    fn time_marks_fall_on_even_hours_or_on_midnights() {
+        let (hour, day) = (3_600_000.0, 86_400_000.0);
+        assert_eq!(time_step(7.0 * hour, true), 3.0 * hour);
+        assert_eq!(time_step(20.0 * 60_000.0, true), 10.0 * 60_000.0);
+        assert_eq!(time_step(20.0 * 60_000.0, false), day);
+        assert_eq!(time_step(10.0 * day, false), 7.0 * day);
+        assert!(time_step(4_000.0 * day, false) >= 4_000.0 * day / 4.0);
+    }
+
+    #[test]
+    fn no_mark_lies_before_the_first_or_after_the_last_refresh() {
+        let (hour, start) = (3_600_000, midnight(1_766_400_000_000));
+        let marks = time_marks(start + hour, start + 71 * hour, false);
+        let after = |mark: &GridMark| (mark.value as i64 - start) / hour;
+        assert_eq!(marks.iter().map(after).collect::<Vec<_>>(), [24, 48]);
+    }
+}

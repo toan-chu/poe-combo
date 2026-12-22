@@ -1,16 +1,17 @@
 //! The XèngPOE page: shows what the store holds and tells the worker what to do.
 
+use super::boxes::{self, INSIDE, boxed};
 use super::http::WebHttp;
+use super::layout::{BAR, GAP, bento};
 use super::setup::{Choice, Setup};
-use super::store::Store;
-use super::text::{countdown, day_and_hour, local_time};
+use super::store::{Point, Store};
+use super::text::{Unit, countdown, day_and_hour, local_time};
 use super::value::Snapshot;
 use super::worker::{Connect, Event, Worker};
 use super::*;
 use crate::appearance::{self, GOLD, MUTED, RED};
 use eframe::egui::{
-    self, Align, Button, Label, Layout, Rect, RichText, Sense, StrokeKind, Ui, UiBuilder, Vec2,
-    vec2,
+    self, Align, Button, Label, Layout, Rect, RichText, ScrollArea, Sense, Ui, vec2,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -22,13 +23,16 @@ const FRESH: i64 = 5 * 60_000;
 const PROFILE: &str = "profile";
 /// The setting that tells the player has read what a public stash means.
 const WARNED: &str = "warned";
+/// The setting that holds the orb every amount is shown in.
+const UNIT: &str = "unit";
 /// The bar on top holds two lines of this height.
-const BAR: f32 = 76.0;
 const LINE: f32 = 26.0;
 const NOTICE: f32 = 28.0;
 
 const NOTHING_FOUND: &str = "Không thấy món nào. Kiểm tra tên tài khoản, mùa giải, kho đã để công khai và có đồ, hoặc đợi vài phút";
 const NO_PRICES: &str = "Chưa lấy được giá từ poe.ninja, lần tải này không được lưu";
+/// The translation of what Grinding Gear Games asks public tools to say. README has the original.
+const DISCLAIMER: &str = "Sản phẩm này không liên kết với Grinding Gear Games và không được Grinding Gear Games bảo trợ dưới bất kỳ hình thức nào.";
 
 pub struct XengPage {
     database: PathBuf,
@@ -108,6 +112,8 @@ struct Desk {
     now: Option<Snapshot>,
     /// The refresh before `now`, to compare with.
     before: Option<Snapshot>,
+    history: Vec<Point>,
+    unit: Unit,
     /// None while no refresh is running.
     progress: Option<Progress>,
     /// Why there are no new numbers, until the next refresh begins.
@@ -125,12 +131,18 @@ impl Desk {
             Some(id) => store.profile_by_id(id)?,
             None => None,
         };
+        let unit = match store.setting(UNIT)?.as_deref() {
+            Some("chaos") => Unit::Chaos,
+            _ => Unit::Divine,
+        };
         let mut desk = Self {
             store,
             worker,
             profile,
             now: None,
             before: None,
+            history: Vec::new(),
+            unit,
             progress: None,
             notice: None,
             setup: None,
@@ -151,11 +163,13 @@ impl Desk {
         }
     }
 
-    /// Reads the two newest refreshes of the profile in use.
+    /// Reads the refreshes of the profile in use, the two newest with everything in them.
     fn load(&mut self) -> Answer<()> {
         if let Some(profile) = &self.profile {
-            self.now = self.store.snapshot(profile.id, 0)?;
-            self.before = self.store.snapshot(profile.id, 1)?;
+            let now = self.store.snapshot(profile.id, 0)?;
+            let before = self.store.snapshot(profile.id, 1)?;
+            self.history = self.store.history(profile.id)?;
+            (self.now, self.before) = (now, before);
         }
         Ok(())
     }
@@ -181,8 +195,8 @@ impl Desk {
         self.store.set_setting(PROFILE, &profile.id.to_string())?;
         self.store.set_setting(WARNED, "1")?;
         self.profile = Some(profile);
-        self.setup = None;
         self.load()?;
+        self.setup = None;
         self.refresh();
         Ok(())
     }
@@ -245,28 +259,84 @@ impl Desk {
 
     fn draw(&mut self, ui: &mut Ui, now: i64) {
         self.receive();
-        if let Some(setup) = &mut self.setup {
-            match setup.show(ui, self.profile.is_some()) {
-                Choice::None => {}
-                Choice::Save { account, league } => {
-                    let done = self.use_account(&account, &league);
-                    self.note(done);
-                }
-                Choice::Cancel => self.setup = None,
-                Choice::Retry => {
-                    setup.leagues = None;
-                    self.worker.leagues();
+        ui.spacing_mut().item_spacing.y = GAP;
+        if self.setup.is_some() {
+            self.setup_page(ui);
+            return;
+        }
+        self.bar(ui, now);
+        if let Some(notice) = &self.notice {
+            let size = vec2(ui.available_width(), NOTICE);
+            let (place, _) = ui.allocate_exact_size(size, Sense::hover());
+            boxed(ui, place, "notice", vec2(INSIDE.x, 0.0), |ui| {
+                boxes::line(ui, NOTICE, |ui| {
+                    ui.add(Label::new(RichText::new(notice).color(RED)).truncate());
+                });
+            });
+        }
+        self.bento_page(ui);
+    }
+
+    fn setup_page(&mut self, ui: &mut Ui) {
+        let Some(setup) = &mut self.setup else { return };
+        match setup.show(ui, self.profile.is_some()) {
+            Choice::None => {}
+            Choice::Save { account, league } => {
+                let problem = self.use_account(&account, &league).err();
+                if let Some(setup) = &mut self.setup {
+                    setup.problem = problem.as_ref().map(explain);
                 }
             }
-        } else {
-            self.bar(ui, now);
+            Choice::Cancel => self.setup = None,
+            Choice::Retry => {
+                setup.leagues = None;
+                self.worker.leagues();
+            }
         }
-        if let Some(notice) = &self.notice {
-            ui.allocate_ui_with_layout(
-                vec2(ui.available_width(), NOTICE),
-                Layout::left_to_right(Align::Center),
-                |ui| ui.add(Label::new(RichText::new(notice).color(RED)).truncate()),
-            );
+    }
+
+    /// Everything below the bar, which stays in place while this scrolls.
+    fn bento_page(&mut self, ui: &mut Ui) {
+        let in_view = ui.available_size();
+        let page = ScrollArea::vertical().id_salt("page").auto_shrink(false);
+        page.show(ui, |ui| {
+            let (now, before) = (self.now.as_ref(), self.before.as_ref());
+            let notes = now.map_or(0, |now| boxes::notes(now, before, self.unit).len());
+            let area = Rect::from_min_size(ui.cursor().min, in_view);
+            let at = bento(area, boxes::total_height(notes), 200.0);
+            boxed(ui, at.total, "total", INSIDE, |ui| {
+                boxes::total_box(ui, now, before, self.unit);
+            });
+            boxed(ui, at.chart, "chart", INSIDE, |ui| {
+                boxes::chart_box(ui, &self.history, self.unit);
+            });
+            let mut unit = self.unit;
+            boxed(ui, at.rate, "rate", INSIDE, |ui| {
+                let rate = now.map_or(0.0, |now| now.chaos_per_divine);
+                unit = boxes::rate_box(ui, rate, self.unit);
+            });
+            boxed(ui, at.list, "list", INSIDE, |ui| {
+                boxes::title(ui, "Danh sách")
+            });
+            boxed(ui, at.sale, "sale", INSIDE, |ui| {
+                boxes::title(ui, "Đang treo bán · Merchant's Tab");
+            });
+            // Without a widget of its own, since one would cover the boxes and take the pointer.
+            ui.advance_cursor_after_rect(at.sale);
+            ui.label(RichText::new(DISCLAIMER).size(12.0).color(MUTED));
+            self.show_in(unit);
+        });
+    }
+
+    fn show_in(&mut self, unit: Unit) {
+        if unit != self.unit {
+            self.unit = unit;
+            let name = match unit {
+                Unit::Divine => "divine",
+                Unit::Chaos => "chaos",
+            };
+            let done = self.store.set_setting(UNIT, name);
+            self.note(done);
         }
     }
 
@@ -401,28 +471,13 @@ fn wants_new_file(ui: &mut Ui, error: &SourceError) -> bool {
     panel.inner
 }
 
-/// One box at an exact place. Nothing inside can push the rest of the page around.
-fn boxed(ui: &mut Ui, place: Rect, name: &str, margin: Vec2, contents: impl FnOnce(&mut Ui)) {
-    let look = appearance::settings_panel();
-    ui.painter().rect(
-        place,
-        look.corner_radius,
-        look.fill,
-        look.stroke,
-        StrokeKind::Inside,
-    );
-    let inside = UiBuilder::new()
-        .id_salt(name)
-        .max_rect(place.shrink2(margin));
-    contents(&mut ui.new_child(inside));
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
         appearance,
         xeng::{
+            boxes::FADED,
             fake::*,
             store::Store,
             text::local_time,
@@ -938,5 +993,140 @@ mod tests {
                 .len()
         };
         assert_eq!((count("TenTaiKhoan#1234"), count("Khac#1")), (2, 1));
+    }
+
+    #[test]
+    fn the_left_boxes_show_the_example_at_three_sizes() {
+        for size in [vec2(920.0, 600.0), vec2(1040.0, 700.0), vec2(1500.0, 950.0)] {
+            let mut bench = Bench::opened(&format!("left-{}", size.x), example());
+            bench.size = size;
+            let all = bench.show();
+            let before = format!(
+                "Lần trước 100.39 Divine Orb, {}",
+                local_time(NOW - 400 * MINUTE)
+            );
+            for text in [
+                "Tổng giá trị",
+                "128.28 Divine Orb",
+                "+27.89 (+27.8%)",
+                &before,
+                "1 món chưa có giá, không tính vào tổng",
+                "Thiếu 2 món",
+                "Dump 1 0.386 Divine Orb",
+                "Biểu đồ",
+                "Tỷ giá",
+                "1 Divine Orb = 24.6 Chaos Orb",
+            ] {
+                let seen = find(&all, text);
+                assert!(
+                    !seen.elided && seen.rect.left() >= 16.0 && seen.rect.right() <= 16.0 + 420.0,
+                    "{text} at {size:?}"
+                );
+            }
+            let gone = find(&all, "Dump 1 0.386 Divine Orb");
+            assert!(gone.struck && gone.color == FADED);
+            assert_eq!(find(&all, "+27.89 (+27.8%)").color, appearance::GREEN);
+            assert!(!has(&all, "use of"), "egui reports two parts sharing an id");
+        }
+    }
+
+    #[test]
+    fn the_unit_changes_every_total_at_its_own_rate_and_is_remembered() {
+        let mut bench = Bench::opened("unit", example());
+        bench.click("Chaos Orb");
+        let before = format!(
+            "Lần trước 2,600 Chaos Orb, {}",
+            local_time(NOW - 400 * MINUTE)
+        );
+        for _ in 0..2 {
+            let all = bench.show();
+            for text in [
+                "3,155.64 Chaos Orb",
+                "+555.64 (+21.4%)",
+                &before,
+                "Dump 1 10 Chaos Orb",
+            ] {
+                find(&all, text);
+            }
+            bench.restart();
+        }
+    }
+
+    #[test]
+    fn the_first_refresh_has_nothing_to_compare_with() {
+        let mut bench = Bench::opened("first", example().map(|saved| saved[1..].to_vec()));
+        let all = bench.show();
+        find(&all, "Chưa có lần trước để so sánh");
+        find(&all, "Cần ít nhất 2 lần tải để vẽ biểu đồ");
+    }
+
+    #[test]
+    fn hovering_a_point_shows_its_time_and_its_total() {
+        let mut bench = Bench::opened("hover", example());
+        bench.show();
+        let mut output = bench.ctx.run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), bench.size)),
+                ..Default::default()
+            },
+            |ui| {
+                let area = Rect::from_min_max(pos2(16.0, 120.0), pos2(1024.0, 684.0));
+                ui.scope_builder(UiBuilder::new().max_rect(area), |ui| {
+                    bench.page.draw(ui, NOW)
+                });
+            },
+        );
+        output.textures_delta.clear();
+        let points: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|item| match &item.shape {
+                Shape::Circle(dot) => Some(dot.center),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(points.len(), 2);
+        for (point, minutes, total) in [(points[0], 400, "100.39"), (points[1], 1, "128.28")] {
+            bench.frame(vec![Input::PointerMoved(point)]);
+            find(
+                &bench.show(),
+                &format!("{}\n{total} Divine Orb", local_time(NOW - minutes * MINUTE)),
+            );
+        }
+    }
+
+    #[test]
+    fn without_a_price_every_amount_is_a_dash() {
+        let unpriced = Snapshot {
+            finished_at: NOW,
+            list: vec![line("Currency", "Divine Orb", "", Rarity::Other, 3, None)],
+            ..Default::default()
+        };
+        let all = Bench::opened("unpriced", Some(vec![unpriced])).show();
+        for text in [
+            "—",
+            "1 Divine Orb = — Chaos Orb",
+            "1 Chaos Orb = — Divine Orb",
+            "1 món chưa có giá, không tính vào tổng",
+        ] {
+            find(&all, text);
+        }
+    }
+
+    #[test]
+    fn a_very_large_total_is_written_smaller_instead_of_cut_off() {
+        let mirrors = line("Currency", "Mirror", "", Rarity::Other, 5_000, Some(246.9));
+        let rich = Snapshot {
+            finished_at: NOW - MINUTE,
+            chaos_per_divine: 24.6,
+            list: vec![mirrors],
+            ..Default::default()
+        };
+        let mut bench = Bench::opened("rich", Some(vec![rich]));
+        bench.size = vec2(920.0, 600.0);
+        bench.click("Chaos Orb");
+        let all = bench.show();
+        let total = find(&all, "30,368,700 Chaos Orb");
+        assert!(!total.elided && total.rect.right() <= 16.0 + 300.0 - INSIDE.x);
     }
 }

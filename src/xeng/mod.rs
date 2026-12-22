@@ -3,10 +3,12 @@
 //! The rest of the module only knows the types below, never where the data comes from.
 //! Times are Unix milliseconds. Money is counted in Divine Orbs and converted when shown.
 
+pub mod boxes;
 #[cfg(test)]
 pub mod fake;
 pub mod http;
 pub mod icons;
+pub mod layout;
 pub mod limiter;
 pub mod prices;
 pub mod rows;

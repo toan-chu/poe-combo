@@ -1,6 +1,6 @@
 //! How XèngPOE writes numbers and times.
 
-use chrono::{Local, TimeZone};
+use chrono::{Local, NaiveTime, TimeZone};
 
 /// The orb every amount on the page is shown in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -92,6 +92,15 @@ pub fn local_time(unix_ms: i64) -> String {
     format!("{day} {hour}")
 }
 
+/// When the day of this moment began on this computer.
+pub fn midnight(unix_ms: i64) -> i64 {
+    Local
+        .timestamp_millis_opt(unix_ms)
+        .single()
+        .and_then(|time| time.with_time(NaiveTime::MIN).earliest())
+        .map_or(unix_ms, |start| start.timestamp_millis())
+}
+
 /// Minutes and seconds left, rounded up so it never reads 0:00 while still waiting.
 pub fn countdown(ms: i64) -> String {
     let seconds = (ms.max(0) + 999) / 1000;
@@ -153,5 +162,13 @@ mod tests {
         let (day, hour) = day_and_hour(1_766_400_000_000);
         assert_eq!((day.len(), hour.len()), (5, 5), "{day} {hour}");
         assert_eq!(local_time(1_766_400_000_000), format!("{day} {hour}"));
+    }
+
+    #[test]
+    fn midnight_is_the_start_of_the_same_day_here() {
+        let noon = 1_766_400_000_000;
+        let (day, _) = day_and_hour(noon);
+        assert_eq!(day_and_hour(midnight(noon)), (day, "00:00".into()));
+        assert!((0..=25 * 3_600_000).contains(&(noon - midnight(noon))));
     }
 }
