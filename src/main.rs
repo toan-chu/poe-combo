@@ -8,6 +8,9 @@ mod settings;
 mod tray;
 mod txt;
 mod windows_input;
+// Not every part is reached by the app yet.
+#[allow(dead_code)]
+mod xeng;
 
 use eframe::egui;
 use windows_input::{EDITOR_TITLE, SingleInstance};
