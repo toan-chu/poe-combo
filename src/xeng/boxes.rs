@@ -269,11 +269,11 @@ fn time_step(span: f64, one_day: bool) -> f64 {
         .unwrap_or(least)
 }
 
-/// Up to four marks between the lowest and the highest amount, where there is room for them.
+/// Up to four marks between the lowest and the highest amount, and at least two if possible.
 fn amount_marks(lowest: f64, highest: f64, bounds: (f64, f64)) -> Vec<GridMark> {
     let step = round_step(bounds.1 - bounds.0);
     let marks = marks_between((lowest, highest), step, 0.0);
-    if marks.is_empty() {
+    if marks.len() < 2 {
         marks_between(bounds, step, 0.0)
     } else {
         marks
@@ -343,13 +343,15 @@ mod tests {
     }
 
     #[test]
-    fn amounts_are_marked_within_the_data_unless_nothing_changed() {
+    fn amounts_are_marked_within_the_data_unless_too_few_fit() {
         let marks = |lowest, highest, bounds| {
             let marks = amount_marks(lowest, highest, bounds);
             marks.iter().map(|mark| mark.value).collect::<Vec<_>>()
         };
         let climbing = marks(799.0, 858.0, (796.0, 861.0));
         assert_eq!(climbing, [800.0, 820.0, 840.0]);
+        let too_few = marks(9_560.0, 10_486.0, (9_514.0, 10_532.0));
+        assert_eq!(too_few, [10_000.0, 10_500.0]);
         assert_eq!(marks(48.3, 48.3, (47.8, 48.8)), [48.0, 48.25, 48.5, 48.75]);
     }
 
