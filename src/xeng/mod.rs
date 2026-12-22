@@ -6,6 +6,7 @@
 #[cfg(test)]
 pub mod fake;
 pub mod http;
+pub mod icons;
 pub mod limiter;
 pub mod prices;
 pub mod store;
