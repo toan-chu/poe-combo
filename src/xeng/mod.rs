@@ -3,9 +3,12 @@
 //! The rest of the module only knows the types below, never where the data comes from.
 //! Times are Unix milliseconds. Money is counted in Divine Orbs and converted when shown.
 
+#[cfg(test)]
+pub mod fake;
 pub mod http;
 pub mod limiter;
 pub mod text;
+pub mod trade;
 
 pub type Answer<T> = Result<T, SourceError>;
 
