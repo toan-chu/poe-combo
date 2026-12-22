@@ -74,7 +74,8 @@ impl Artwork {
         painter.rect_filled(lower, 0.0, Color32::from_black_alpha(125));
     }
 
-    pub fn banner(&self, ui: &mut egui::Ui) {
+    /// Paints the title with one line below it, and returns the area it took.
+    pub fn banner(&self, ui: &mut egui::Ui, tagline: &str) -> Rect {
         let (rect, _) = ui.allocate_exact_size(
             egui::vec2(ui.available_width(), BANNER_HEIGHT),
             egui::Sense::hover(),
@@ -110,7 +111,7 @@ impl Artwork {
         paint.text(
             rect.left_top() + egui::vec2(26.0, 66.0),
             egui::Align2::LEFT_TOP,
-            "One button, a whole combo",
+            tagline,
             egui::FontId::proportional(15.0),
             TEXT,
         );
@@ -121,6 +122,7 @@ impl Artwork {
         );
         paint.rect_filled(plate, 3.0, Color32::from_black_alpha(170));
         paint.galley(plate.min + egui::vec2(8.0, 4.0), credit, GOLD);
+        rect
     }
 }
 
@@ -170,6 +172,12 @@ pub fn heading(size: f32) -> egui::FontId {
     egui::FontId::new(size, FontFamily::Name("headings".into()))
 }
 
+/// For titles in Vietnamese. The face of [`heading`] lacks some of its letters, and a second
+/// face would fill them in within one word.
+pub fn heading_vi(size: f32) -> egui::FontId {
+    egui::FontId::new(size, FontFamily::Name("headings_vi".into()))
+}
+
 pub fn panel() -> egui::Frame {
     egui::Frame::new()
         .fill(PANEL)
@@ -196,16 +204,21 @@ fn configure_fonts(ctx: &egui::Context) {
             .or_default()
             .insert(0, "windows_body".into());
     }
-    let mut title_family = fonts.families[&FontFamily::Proportional].clone();
-    if let Some(bytes) = title_font() {
+    for (family, bytes) in [
+        ("headings", title_font()),
+        ("headings_vi", vietnamese_title_font()),
+    ] {
+        let mut faces = fonts.families[&FontFamily::Proportional].clone();
+        if let Some(bytes) = bytes {
+            fonts
+                .font_data
+                .insert(family.into(), Arc::new(FontData::from_owned(bytes)));
+            faces.insert(0, family.into());
+        }
         fonts
-            .font_data
-            .insert("heading_face".into(), Arc::new(FontData::from_owned(bytes)));
-        title_family.insert(0, "heading_face".into());
+            .families
+            .insert(FontFamily::Name(family.into()), faces);
     }
-    fonts
-        .families
-        .insert(FontFamily::Name("headings".into()), title_family);
     ctx.set_fonts(fonts);
 }
 
@@ -230,6 +243,12 @@ fn title_font() -> Option<Vec<u8>> {
         }
     }
     fs::read(system.join("georgia.ttf")).ok()
+}
+
+/// Palatino Linotype comes with Windows and has every Vietnamese letter.
+fn vietnamese_title_font() -> Option<Vec<u8>> {
+    let system = PathBuf::from(std::env::var_os("WINDIR")?);
+    fs::read(system.join("Fonts").join("pala.ttf")).ok()
 }
 
 fn texture_from_image(
@@ -297,6 +316,33 @@ mod tests {
                 assert!(width.abs_diff(height * 3) <= 2);
             },
         );
+        output.textures_delta.clear();
+    }
+
+    #[test]
+    fn the_vietnamese_title_face_has_every_letter_by_itself() {
+        let Some(face) = vietnamese_title_font() else {
+            return;
+        }; // without Palatino Linotype the body font is used
+        let mut fonts = FontDefinitions::empty();
+        fonts
+            .font_data
+            .insert("face".into(), Arc::new(FontData::from_owned(face)));
+        fonts
+            .families
+            .insert(FontFamily::Proportional, vec!["face".into()]);
+        fonts
+            .families
+            .insert(FontFamily::Monospace, vec!["face".into()]);
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts);
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            let titles = "Tổng giá trị Biểu đồ Tỷ giá Danh sách Đang treo bán · Merchant's Tab";
+            assert!(
+                ui.ctx()
+                    .fonts_mut(|fonts| fonts.has_glyphs(&egui::FontId::proportional(20.0), titles))
+            );
+        });
         output.textures_delta.clear();
     }
 }

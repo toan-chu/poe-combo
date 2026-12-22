@@ -14,6 +14,7 @@ pub mod store;
 pub mod text;
 pub mod trade;
 pub mod value;
+pub mod view;
 pub mod worker;
 
 pub type Answer<T> = Result<T, SourceError>;

@@ -76,13 +76,20 @@ pub fn change(now: f64, before: f64) -> String {
     text
 }
 
-/// Day and time on this computer, such as `22/12 15:42`.
+/// Day and time on this computer, such as `22/12` and `15:42`.
+pub fn day_and_hour(unix_ms: i64) -> (String, String) {
+    let time = Local.timestamp_millis_opt(unix_ms).single();
+    let part = |format| {
+        time.map(|time| time.format(format).to_string())
+            .unwrap_or_default()
+    };
+    (part("%d/%m"), part("%H:%M"))
+}
+
+/// Both together, such as `22/12 15:42`.
 pub fn local_time(unix_ms: i64) -> String {
-    Local
-        .timestamp_millis_opt(unix_ms)
-        .single()
-        .map(|time| time.format("%d/%m %H:%M").to_string())
-        .unwrap_or_default()
+    let (day, hour) = day_and_hour(unix_ms);
+    format!("{day} {hour}")
 }
 
 /// Minutes and seconds left, rounded up so it never reads 0:00 while still waiting.
@@ -139,5 +146,12 @@ mod tests {
         // The same items added up in another order.
         assert_eq!(change(0.1 + 0.2, 0.3), "+0 (+0%)");
         assert_eq!(change(100.0, 100.01), "-0.01 (-0%)");
+    }
+
+    #[test]
+    fn a_day_and_a_time_read_together_or_alone() {
+        let (day, hour) = day_and_hour(1_766_400_000_000);
+        assert_eq!((day.len(), hour.len()), (5, 5), "{day} {hour}");
+        assert_eq!(local_time(1_766_400_000_000), format!("{day} {hour}"));
     }
 }

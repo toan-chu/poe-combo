@@ -6,11 +6,19 @@ use crate::windows_input::{
     Capture, Controls, EDITOR_TITLE, InputWorker, Shared, TestScope, focused_own_window,
     hide_window, is_game_executable, key_for_egui, key_for_text, own_window,
 };
+use crate::xeng::{view::XengPage, worker::now_ms};
 use eframe::egui::{self, Align, Button as WidgetButton, Layout, RichText, TextEdit, vec2};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 const LEFT_WIDTH: f32 = 250.0;
+
+/// The two modules. The app always starts with the combos.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Combo,
+    Xeng,
+}
 
 struct StepEdit {
     button: Option<Button>,
@@ -110,6 +118,9 @@ pub struct App {
     caption_styled: bool,
     /// False in tests, so they never touch the player's settings file.
     store: bool,
+    page: Page,
+    xeng: XengPage,
+    minimized: bool,
 }
 
 impl App {
@@ -144,6 +155,9 @@ impl App {
             icon_source: None,
             caption_styled: false,
             store: true,
+            page: Page::Combo,
+            xeng: XengPage::on_this_computer(),
+            minimized: false,
         }
     }
 
@@ -757,9 +771,11 @@ impl eframe::App for App {
             crate::icon::style_caption(window.handle);
             self.caption_styled = true;
         }
+        let minimized = ctx.input(|input| input.viewport().minimized) == Some(true);
+        self.window_changed(ctx, minimized, now_ms());
         let tray_ready = self.shared.lock().expect("controls").tray_ready;
         if tray_ready
-            && ctx.input(|input| input.viewport().minimized) == Some(true)
+            && minimized
             && let Some(window) = own_window(EDITOR_TITLE)
         {
             hide_window(window);
@@ -790,36 +806,18 @@ impl App {
             .show(ui, |ui| {
                 let artwork = self.artwork.get_or_insert_with(|| Artwork::load(ui.ctx()));
                 artwork.backdrop(ui);
-                artwork.banner(ui);
-                egui::Frame::new().inner_margin(16).show(ui, |ui| {
-                    self.status_bar(ui);
-                    ui.add_space(8.0);
-                    let height = (ui.available_height() - 40.0).max(300.0);
-                    ui.horizontal_top(|ui| {
-                        ui.allocate_ui_with_layout(
-                            vec2(LEFT_WIDTH, height),
-                            Layout::top_down(Align::Min),
-                            |ui| {
-                                ui.set_width(LEFT_WIDTH);
-                                self.side(ui, height);
-                            },
-                        );
-                        let card_width = ((ui.available_width() - 16.0) / 2.0).max(280.0);
-                        for slot in 0..SLOTS {
-                            ui.add_space(8.0);
-                            ui.allocate_ui_with_layout(
-                                vec2(card_width, height),
-                                Layout::top_down(Align::Min),
-                                |ui| {
-                                    ui.set_width(card_width);
-                                    self.card(ui, slot, card_width, height);
-                                },
-                            );
-                        }
+                let tagline = match self.page {
+                    Page::Combo => "One button, a whole combo",
+                    Page::Xeng => "Theo dõi giá trị kho đồ",
+                };
+                let banner = artwork.banner(ui, tagline);
+                self.module_buttons(ui, banner);
+                egui::Frame::new()
+                    .inner_margin(16)
+                    .show(ui, |ui| match self.page {
+                        Page::Combo => self.combo_page(ui),
+                        Page::Xeng => self.xeng.draw(ui, now_ms()),
                     });
-                    ui.add_space(8.0);
-                    self.footer(ui);
-                });
             });
         self.capture_dialog(ui.ctx());
         self.autosave();
@@ -833,6 +831,98 @@ impl App {
             self.close_test();
         }
     }
+
+    fn combo_page(&mut self, ui: &mut egui::Ui) {
+        self.status_bar(ui);
+        ui.add_space(8.0);
+        let height = (ui.available_height() - 40.0).max(300.0);
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(
+                vec2(LEFT_WIDTH, height),
+                Layout::top_down(Align::Min),
+                |ui| {
+                    ui.set_width(LEFT_WIDTH);
+                    self.side(ui, height);
+                },
+            );
+            let card_width = ((ui.available_width() - 16.0) / 2.0).max(280.0);
+            for slot in 0..SLOTS {
+                ui.add_space(8.0);
+                ui.allocate_ui_with_layout(
+                    vec2(card_width, height),
+                    Layout::top_down(Align::Min),
+                    |ui| {
+                        ui.set_width(card_width);
+                        self.card(ui, slot, card_width, height);
+                    },
+                );
+            }
+        });
+        ui.add_space(8.0);
+        self.footer(ui);
+    }
+
+    /// The way from one module to the other. The dot is green while the combos are armed.
+    fn module_buttons(&mut self, ui: &mut egui::Ui, banner: egui::Rect) {
+        let armed = self.shared.lock().expect("controls").session.armed();
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let mut combo = egui::text::LayoutJob::default();
+        for (text, color) in [
+            (
+                "● ",
+                if armed {
+                    appearance::GREEN
+                } else {
+                    appearance::RED
+                },
+            ),
+            ("Combo", appearance::TEXT),
+        ] {
+            combo.append(text, 0.0, egui::TextFormat::simple(font.clone(), color));
+        }
+        // A separate area over the banner. Placed in `ui` itself, the buttons would pull the
+        // page below them up.
+        let mut ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(banner.shrink(16.0))
+                .layout(Layout::right_to_left(Align::Min)),
+        );
+        for (page, label) in [
+            (Page::Xeng, "XèngPOE".into()),
+            (Page::Combo, egui::WidgetText::from(combo)),
+        ] {
+            let button = WidgetButton::new(label).selected(self.page == page);
+            if ui.add(button.min_size(vec2(96.0, 30.0))).clicked() {
+                self.go_to(ui.ctx(), page, now_ms());
+            }
+        }
+    }
+
+    fn go_to(&mut self, ctx: &egui::Context, page: Page, now: i64) {
+        if page == self.page {
+            return;
+        }
+        self.page = page;
+        match page {
+            Page::Combo => self.xeng.left(now),
+            Page::Xeng => self.xeng.opened(ctx, now),
+        }
+    }
+
+    /// Minimizing counts as leaving the XèngPOE page, and showing the window as coming back.
+    fn window_changed(&mut self, ctx: &egui::Context, minimized: bool, now: i64) {
+        if minimized == self.minimized {
+            return;
+        }
+        self.minimized = minimized;
+        if self.page == Page::Xeng {
+            if minimized {
+                self.xeng.left(now);
+            } else {
+                self.xeng.opened(ctx, now);
+            }
+        }
+    }
 }
 
 fn drafts_for(settings: &Settings, game: Game) -> [Draft; SLOTS] {
@@ -842,6 +932,7 @@ fn drafts_for(settings: &Settings, game: Game) -> [Draft; SLOTS] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::xeng::fake::FakeHttp;
 
     fn test_app(ctx: &egui::Context, setup_complete: bool) -> App {
         Artwork::configure(ctx);
@@ -862,6 +953,10 @@ mod tests {
             icon_source: None,
             caption_styled: false,
             store: false,
+            page: Page::Combo,
+            // In memory, so checks leave no file behind.
+            xeng: XengPage::new(":memory:".into(), FakeHttp::default().connect()),
+            minimized: false,
         }
     }
 
@@ -1155,5 +1250,153 @@ mod tests {
         let [first, second] = app.settings.slots(Game::Poe2);
         assert!(first.is_none());
         assert_eq!(second.unwrap().trigger, Button::Key(b'R' as u16));
+    }
+
+    fn shown(
+        ctx: &egui::Context,
+        app: &mut App,
+        events: Vec<egui::Event>,
+    ) -> Vec<(String, egui::Pos2)> {
+        let screen_rect = Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            vec2(1040.0, 700.0),
+        ));
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect,
+                events,
+                ..Default::default()
+            },
+            |ui| app.draw(ui),
+        );
+        output.textures_delta.clear();
+        output
+            .shapes
+            .iter()
+            .filter_map(|item| match &item.shape {
+                egui::Shape::Text(text) => Some((
+                    text.galley.job.text.clone(),
+                    text.pos + text.galley.size() * 0.5,
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn click(ctx: &egui::Context, app: &mut App, label: &str) {
+        shown(ctx, app, vec![]);
+        let pos = shown(ctx, app, vec![])
+            .into_iter()
+            .find(|(text, _)| text == label)
+            .expect(label)
+            .1;
+        for pressed in [true, false] {
+            let press = egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            shown(ctx, app, vec![egui::Event::PointerMoved(pos), press]);
+        }
+    }
+
+    #[test]
+    fn moving_between_modules_never_touches_the_combo() {
+        let ctx = egui::Context::default();
+        let mut app = test_app(&ctx, true);
+        app.shared
+            .lock()
+            .unwrap()
+            .session
+            .arm(crate::combo::WindowId { handle: 1, pid: 2 });
+        for (button, there, gone) in [
+            ("XèngPOE", "Theo dõi giá trị kho đồ", "Combo 1"),
+            ("● Combo", "Combo 1", "Theo dõi giá trị kho đồ"),
+        ] {
+            click(&ctx, &mut app, button);
+            let texts = shown(&ctx, &mut app, vec![]);
+            let has = |label: &str| texts.iter().any(|(text, _)| text == label);
+            assert!(
+                has(there) && has(appearance::COPYRIGHT) && !has(gone),
+                "{button}: {texts:?}"
+            );
+        }
+        let control = app.shared.lock().unwrap();
+        assert!(control.session.armed() && control.session.status == Status::Ready);
+    }
+
+    #[test]
+    fn the_module_buttons_show_the_armed_state_and_do_not_push_the_page_around() {
+        let ctx = egui::Context::default();
+        let mut app = test_app(&ctx, true);
+        for color in [appearance::RED, appearance::GREEN] {
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                let before = ui.cursor();
+                app.module_buttons(
+                    ui,
+                    egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1040.0, 104.0)),
+                );
+                assert_eq!(
+                    ui.cursor(),
+                    before,
+                    "both pages would be pulled up over the banner"
+                );
+            });
+            output.textures_delta.clear();
+            let dot = output.shapes.iter().find_map(|item| match &item.shape {
+                egui::Shape::Text(text) if text.galley.job.text == "● Combo" => {
+                    Some(text.galley.job.sections[0].format.color)
+                }
+                _ => None,
+            });
+            assert_eq!(dot, Some(color));
+            app.shared
+                .lock()
+                .unwrap()
+                .session
+                .arm(crate::combo::WindowId { handle: 1, pid: 2 });
+        }
+    }
+
+    #[test]
+    fn the_record_dialog_autosave_and_test_window_also_run_on_the_xengpoe_page() {
+        let ctx = egui::Context::default();
+        let mut app = test_app(&ctx, true);
+        app.go_to(&ctx, Page::Xeng, 0);
+        app.drafts[1].trigger = Some(Button::Key(b'R' as u16));
+        app.drafts[1].steps[0].button = Some(Button::Key(b'D' as u16));
+        app.shared.lock().unwrap().capture = Some((
+            Capture::Toggle,
+            crate::combo::WindowId { handle: 1, pid: 2 },
+        ));
+        app.txt = Some(Txt::default());
+        shown(&ctx, &mut app, vec![]);
+        assert!(
+            shown(&ctx, &mut app, vec![])
+                .iter()
+                .any(|(text, _)| text == "Record arm/pause button")
+        );
+        assert!(app.saved());
+        // Offscreen there is no second window, so TXT reports itself closed. Still open would mean
+        // this part of the page never ran.
+        assert!(app.txt.is_none());
+    }
+
+    #[test]
+    fn hiding_the_window_counts_as_leaving_only_on_the_xengpoe_page() {
+        let ctx = egui::Context::default();
+        let mut app = test_app(&ctx, true);
+        app.window_changed(&ctx, true, 1_000);
+        app.window_changed(&ctx, false, 2_000);
+        assert_eq!(app.xeng.away_since(), None);
+        app.go_to(&ctx, Page::Xeng, 3_000);
+        app.window_changed(&ctx, true, 4_000);
+        app.window_changed(&ctx, true, 5_000);
+        assert_eq!(app.xeng.away_since(), Some(4_000));
+        app.window_changed(&ctx, false, 6_000);
+        assert_eq!(app.xeng.away_since(), None);
+        app.go_to(&ctx, Page::Combo, 7_000);
+        assert_eq!(app.xeng.away_since(), Some(7_000));
     }
 }
