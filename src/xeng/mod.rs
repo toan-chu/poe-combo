@@ -9,6 +9,7 @@ pub mod http;
 pub mod icons;
 pub mod limiter;
 pub mod prices;
+pub mod rows;
 pub mod store;
 pub mod text;
 pub mod trade;
