@@ -163,39 +163,49 @@ pub fn parse(overview: &Value, unique: bool) -> Option<Vec<PriceEntry>> {
         _ => core["rates"]["divine"].as_f64()?,
     };
     let lines = overview["lines"].as_array()?;
-    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
-    if unique {
-        let read = |line: &Value| {
-            Some(PriceEntry {
-                name: line["name"].as_str()?.to_owned(),
-                base: line["baseType"].as_str()?.to_owned(),
-                variant: text(&line["variant"]),
-                corrupted: line["corrupted"].as_bool().unwrap_or_default(),
-                code: String::new(),
-                icon_url: text(&line["icon"]),
-                divine: line["primaryValue"].as_f64()? * rate,
-            })
-        };
-        return Some(lines.iter().filter_map(read).collect());
-    }
-    let items = overview["items"].as_array()?.iter();
-    let items: HashMap<&str, &Value> = items
-        .filter_map(|item| Some((item["id"].as_str()?, item)))
-        .collect();
-    let read = |line: &Value| {
-        let code = line["id"].as_str()?;
-        let item = items.get(code)?;
-        Some(PriceEntry {
-            name: item["name"].as_str()?.to_owned(),
-            base: String::new(),
-            variant: String::new(),
-            corrupted: false,
-            code: code.to_owned(),
-            icon_url: text(&item["image"]),
-            divine: line["primaryValue"].as_f64()? * rate,
-        })
+    let entries: Vec<PriceEntry> = if unique {
+        let read = |line| unique_price(line, rate);
+        lines.iter().filter_map(read).collect()
+    } else {
+        let items = overview["items"].as_array()?.iter();
+        let items: HashMap<&str, &Value> = items
+            .filter_map(|item| Some((item["id"].as_str()?, item)))
+            .collect();
+        let read = |line: &Value| stackable_price(line, items.get(line["id"].as_str()?)?, rate);
+        lines.iter().filter_map(read).collect()
     };
-    Some(lines.iter().filter_map(read).collect())
+    // Lines nobody can read must not pass for a group without prices, which would replace those
+    // of the last hour.
+    (lines.is_empty() || !entries.is_empty()).then_some(entries)
+}
+
+fn unique_price(line: &Value, rate: f64) -> Option<PriceEntry> {
+    Some(PriceEntry {
+        name: line["name"].as_str()?.to_owned(),
+        base: line["baseType"].as_str()?.to_owned(),
+        variant: text(&line["variant"]),
+        corrupted: line["corrupted"].as_bool().unwrap_or_default(),
+        code: String::new(),
+        icon_url: text(&line["icon"]),
+        divine: line["primaryValue"].as_f64()? * rate,
+    })
+}
+
+/// The price is in `line`, the name and the picture are in `item`.
+fn stackable_price(line: &Value, item: &Value, rate: f64) -> Option<PriceEntry> {
+    Some(PriceEntry {
+        name: item["name"].as_str()?.to_owned(),
+        base: String::new(),
+        variant: String::new(),
+        corrupted: false,
+        code: item["id"].as_str()?.to_owned(),
+        icon_url: text(&item["image"]),
+        divine: line["primaryValue"].as_f64()? * rate,
+    })
+}
+
+fn text(value: &Value) -> String {
+    value.as_str().unwrap_or_default().to_owned()
 }
 
 /// The prices of a league. Asks only for the groups older than [`MAX_AGE`], and keeps using the
@@ -513,5 +523,18 @@ mod tests {
             )
             .unwrap();
         assert!((ask_ninja(&mut store).unwrap().chaos_per_divine() - 24.6).abs() < 1e-9);
+    }
+
+    #[test]
+    fn an_overview_whose_lines_cannot_be_read_has_changed() {
+        let read = |json: &str, unique| parse(&serde_json::from_str(json).unwrap(), unique);
+        let renamed = r#"{"core":{"primary":"divine"},"items":[{"id":"a","name":"A"}],"lines":[{"id":"a","value":1.0}]}"#;
+        // Taken for an empty group, it would wipe out the prices of the last hour.
+        assert_eq!((read(renamed, false), read(renamed, true)), (None, None));
+        let empty = r#"{"core":{"primary":"divine"},"items":[],"lines":[]}"#;
+        assert_eq!(
+            (read(empty, false), read(empty, true)),
+            (Some(vec![]), Some(vec![]))
+        );
     }
 }

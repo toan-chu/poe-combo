@@ -339,6 +339,9 @@ impl TradeSource {
                 done += batch.len() as u32;
             }
         }
+        if items.is_empty() && unreadable > 0 {
+            return Err(SourceError::Changed("items".into()));
+        }
         Ok((items, unreadable))
     }
 
@@ -691,5 +694,21 @@ mod tests {
             ..orb(n, "Mystery", 1)
         }));
         assert_eq!(read(&FakeHttp::with(items)).unwrap().missing, 5);
+    }
+
+    #[test]
+    fn a_site_where_no_item_can_be_read_has_changed() {
+        let http = FakeHttp::default();
+        http.answer_with(vec![
+            reply(200, &[], r#"{"id":"Q","total":2,"result":["a","b"]}"#),
+            reply(200, &[], r#"{"id":"R","total":0,"result":[]}"#),
+            reply(
+                200,
+                &[],
+                r#"{"result":[{"id":"a","thing":{}},{"id":"b","thing":{}}]}"#,
+            ),
+        ]);
+        // Saving it would show everything as lost.
+        assert_eq!(read(&http), Err(SourceError::Changed("items".into())));
     }
 }

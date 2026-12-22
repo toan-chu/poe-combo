@@ -178,7 +178,7 @@ pub fn chart_box(ui: &mut Ui, history: &[Point], unit: Unit) {
         return;
     };
     let (first, last) = (first.finished_at, last.finished_at);
-    let one_day = day_and_hour(first).0 == day_and_hour(last).0;
+    let one_day = midnight(first) == midnight(last);
     let points: Vec<[f64; 2]> = history
         .iter()
         .map(|point| {
