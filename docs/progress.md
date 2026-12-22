@@ -24,3 +24,34 @@
 - Trên máy người dùng, đường nghe bàn phím chung của Windows không nhận phím nào, còn chuột vẫn nhận. App thêm đường nghe Raw Input đọc thẳng từ bàn phím làm dự phòng, bỏ qua phím vừa do app gửi để không tự kích hoạt lại. Theo yêu cầu, nút bắt đầu (chuột hay phím) luôn tới game rồi app mới chạy các bước. Chưa thử tay sau thay đổi này.
 - Phím Arm/pause mặc định đổi từ F9 sang ` (dưới Esc) theo thói quen AutoHotkey của người dùng; cấu hình đang lưu F9 hoặc Left click được chuyển sang `. `cargo test --locked` đạt 24/24.
 - Người dùng thử tay bản có Raw Input trong TXT: phím ` bật được, Mouse 4 chạy Combo 1, R chạy Combo 2, ô chữ ra `qerd` (R tới TXT rồi app bấm D). Chưa chạy trong Path of Exile 2.
+
+## XèngPOE, 22/12/2026
+
+Làm theo [spec](specs/2026-12-22-xengpoe.md) và [plan](plan/2026-12-22-xengpoe.md) trên nhánh `xengpoe`, mỗi task một commit. `cargo test --locked` đạt 125/125, gồm 24 phép thử cũ. Định dạng và lint đạt.
+
+**Đã kiểm**
+
+- Phép thử chạy trên bản dựng Windows (`x86_64-pc-windows-gnu`, Rust 1.97) qua Wine, không phải trên Windows thật.
+- Đã xem bằng mắt qua Wine ở 920 × 600, 1040 × 700 và 1500 × 950: thiết lập lần đầu, đủ năm ô, hai đơn vị, tìm, sắp xếp, thu gọn kho, kho biến mất, cuộn hết danh sách rồi cuộn tiếp trang, mất mạng, file dữ liệu hỏng. Dùng phông thay thế, không phải Segoe UI và Palatino Linotype thật.
+- Phần gọi mạng thật đã chạy với một máy chủ HTTPS cục bộ trên Linux: User-Agent, JSON, ETag và 304, nén gzip, 429 kèm header, 403, không đi theo chuyển hướng, dừng ở 10 MB và 20 giây, từ chối chứng chỉ sai.
+- Dữ liệu thật của poe.ninja đúng cấu trúc mà app đọc. Unique khớp theo tên và base: Duality có hai mức giá khác nhau 45 lần, tùy base là Warding Quarterstaff hay Runemastered Warding Quarterstaff.
+- Danh sách 2.000 dòng làm mỗi khung hình lâu thêm khoảng 1 ms ở bản release.
+- Đóng app lúc đang chờ trang giao dịch nhanh như bản trước khi có XèngPOE (đo qua Wine).
+- File EXE bản release tăng từ 23,1 MB lên 28,8 MB với bộ công cụ GNU, vì có thêm SQLite, phần gọi mạng và biểu đồ.
+
+**Chưa kiểm**
+
+- App chưa chạy trên Windows thật và chưa gọi trang giao dịch thật. Script thử trước đó đã gọi thật và chạy tốt.
+- Stash trên 100 món mới chỉ chạy với trang giao dịch giả.
+- Chưa dựng bằng Rust 1.100.1 và trình biên dịch C trên máy phát triển, chưa chạy GitHub Actions.
+- Màu tên theo độ hiếm chưa so bằng mắt với Path of Exile 2.
+
+**Khác với plan**
+
+- Stash lớn được chia tiếp theo loại con của trang giao dịch khi một loại có hơn 200 món hoặc hơn 100 món chưa đặt giá.
+- poe.ninja từ chối app thì chỉ hỏi một lượt mỗi lần tải, không hỏi hết 15 nhóm.
+- Mùa giải mới chưa có giá Chaos Orb thì coi như chưa có giá: vẫn hiện danh sách nhưng không lưu mốc.
+- Trang trả lời mà không đọc được món nào thì báo trang đã thay đổi, không lưu mốc trống.
+- Lùi đồng hồ máy khi đang bị giới hạn thì chỉ chờ lại đúng thời gian trang yêu cầu, không chờ thêm số giờ đã lùi.
+- Bấm Dừng thì báo ngay, không đợi lượt gọi đang dở.
+- Biểu đồ có vạch chia tròn số, và chỉ còn đường nối khi có hơn 60 lần tải. Tổng quá dài thì chữ nhỏ lại, không cắt số.
