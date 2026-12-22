@@ -232,12 +232,16 @@ pub fn chart_box(ui: &mut Ui, history: &[Point], unit: Unit) {
         })
         .show(ui, |plot| {
             plot.line(egui_plot::Line::new("", PlotPoints::from(points.clone())).color(GOLD));
-            plot.points(Points::new("", points).radius(3.0).color(GOLD));
+            if points.len() <= MOST_DOTS {
+                plot.points(Points::new("", points).radius(3.0).color(GOLD));
+            }
         });
 }
 
 const MINUTE: f64 = 60_000.0;
 const DAY: f64 = 1_440.0 * MINUTE;
+/// More would cover the line. Hovering finds the refreshes without them too.
+const MOST_DOTS: usize = 60;
 
 /// A round number that puts up to four marks into `span`.
 fn round_step(span: f64) -> f64 {

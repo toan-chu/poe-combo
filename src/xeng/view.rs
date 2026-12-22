@@ -1551,4 +1551,51 @@ mod tests {
         let all = bench.show();
         assert!(has(&all, "▼ Mot#1") && !has(&all, "Hai#2"));
     }
+
+    #[test]
+    fn a_long_name_is_cut_and_shown_whole_under_the_pointer() {
+        let name = "A Name Far Too Long For The Narrowest Window There Is";
+        let mut saved = example().unwrap();
+        saved[1].list[3].name = name.into();
+        saved[1].list[3].stash = format!("{name} Once More");
+        for whole in [format!("{name} Ring"), format!("▼ {name} Once More")] {
+            let mut bench = Bench::opened("long", Some(saved.clone()));
+            bench.size = vec2(920.0, 600.0);
+            let all = bench.show();
+            let cut = find(&all, &whole);
+            assert!(cut.elided, "{whole}");
+            let pointer = cut.rect.center();
+            bench.frame(vec![Input::PointerMoved(pointer)]);
+            for _ in 0..60 {
+                bench.frame(vec![]);
+            }
+            let all = bench.show();
+            let shown = all.iter().filter(|seen| seen.text == whole);
+            assert!(shown.clone().any(|seen| !seen.elided), "{whole}");
+        }
+    }
+
+    #[test]
+    fn a_long_history_is_a_line_without_dots() {
+        let one = |minutes: i64| Snapshot {
+            finished_at: NOW - minutes * MINUTE,
+            chaos_per_divine: 24.6,
+            ..Default::default()
+        };
+        for (refreshes, dots) in [(60, 60), (61, 0)] {
+            let saved = (1..=refreshes).rev().map(one).collect();
+            let mut bench = Bench::opened(&format!("dots-{refreshes}"), Some(saved));
+            bench.show();
+            let screen = Rect::from_min_size(pos2(0.0, 0.0), bench.size);
+            let input = RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            };
+            let mut output = bench.ctx.run_ui(input, |ui| bench.page.draw(ui, NOW));
+            output.textures_delta.clear();
+            let circles = output.shapes.iter().map(|item| &item.shape);
+            let circles = circles.filter(|shape| matches!(shape, Shape::Circle(_)));
+            assert_eq!(circles.count(), dots, "{refreshes} refreshes");
+        }
+    }
 }

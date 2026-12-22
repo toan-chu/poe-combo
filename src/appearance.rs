@@ -191,35 +191,44 @@ pub fn settings_panel() -> egui::Frame {
 }
 
 fn configure_fonts(ctx: &egui::Context) {
+    let body = std::env::var_os("WINDIR")
+        .and_then(|root| fs::read(PathBuf::from(root).join("Fonts").join("segoeui.ttf")).ok());
+    ctx.set_fonts(fonts(body, title_font(), vietnamese_title_font()));
+}
+
+/// The faces of Windows where there are any, each followed by those that come with the app.
+fn fonts(
+    body: Option<Vec<u8>>,
+    title: Option<Vec<u8>>,
+    vietnamese_title: Option<Vec<u8>>,
+) -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
-    if let Some(bytes) = std::env::var_os("WINDIR")
-        .and_then(|root| fs::read(PathBuf::from(root).join("Fonts").join("segoeui.ttf")).ok())
-    {
-        fonts
-            .font_data
-            .insert("windows_body".into(), Arc::new(FontData::from_owned(bytes)));
-        fonts
-            .families
-            .entry(FontFamily::Proportional)
-            .or_default()
-            .insert(0, "windows_body".into());
-    }
-    for (family, bytes) in [
-        ("headings", title_font()),
-        ("headings_vi", vietnamese_title_font()),
+    let mut faces = fonts.families[&FontFamily::Proportional].clone();
+    // It has every arrow of the pages, and some of them are in no other face here.
+    faces.insert(1, "Hack".into());
+    for (family, name, face) in [
+        (FontFamily::Proportional, "windows_body", body),
+        (FontFamily::Name("headings".into()), "heading_face", title),
+        (
+            FontFamily::Name("headings_vi".into()),
+            "heading_vi_face",
+            vietnamese_title,
+        ),
     ] {
-        let mut faces = fonts.families[&FontFamily::Proportional].clone();
-        if let Some(bytes) = bytes {
+        let mut own = faces.clone();
+        if let Some(face) = face {
             fonts
                 .font_data
-                .insert(family.into(), Arc::new(FontData::from_owned(bytes)));
-            faces.insert(0, family.into());
+                .insert(name.into(), Arc::new(FontData::from_owned(face)));
+            own.insert(0, name.into());
         }
-        fonts
-            .families
-            .insert(FontFamily::Name(family.into()), faces);
+        if family == FontFamily::Proportional {
+            // Titles use the body face for what their own lacks.
+            faces.clone_from(&own);
+        }
+        fonts.families.insert(family, own);
     }
-    ctx.set_fonts(fonts);
+    fonts
 }
 
 fn title_font() -> Option<Vec<u8>> {
@@ -342,6 +351,20 @@ mod tests {
                 ui.ctx()
                     .fonts_mut(|fonts| fonts.has_glyphs(&egui::FontId::proportional(20.0), titles))
             );
+        });
+        output.textures_delta.clear();
+    }
+
+    #[test]
+    fn the_signs_on_the_pages_need_no_font_of_windows() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts(None, None, None));
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            for sign in "▲▼▶●○≈—·×".chars() {
+                let font = egui::FontId::proportional(15.0);
+                let known = ui.ctx().fonts_mut(|fonts| fonts.has_glyph(&font, sign));
+                assert!(known, "{sign}");
+            }
         });
         output.textures_delta.clear();
     }

@@ -52,7 +52,9 @@ impl Store {
     pub fn open(path: &Path) -> Answer<Self> {
         // For an empty path SQLite would quietly keep everything in a temporary file.
         if path.as_os_str().is_empty() {
-            return Err(SourceError::Storage("Missing Local AppData folder".into()));
+            return Err(SourceError::Storage(
+                "không có thư mục Local AppData".into(),
+            ));
         }
         if let Some(folder) = path.parent() {
             std::fs::create_dir_all(folder)
@@ -73,10 +75,9 @@ impl Store {
         match db.query_row("PRAGMA user_version", [], |row| row.get(0))? {
             0 => db.execute_batch(&format!("BEGIN IMMEDIATE; {SCHEMA} COMMIT;"))?,
             SCHEMA_VERSION => {}
-            newer => {
-                return Err(SourceError::Storage(format!(
-                    "the file belongs to a newer version of the app ({newer})"
-                )));
+            _ => {
+                let reason = "file này của bản ứng dụng mới hơn";
+                return Err(SourceError::Storage(reason.into()));
             }
         }
         Ok(Self { db })
@@ -705,5 +706,18 @@ mod tests {
             Store::open(Path::new("")),
             Err(SourceError::Storage(_))
         ));
+    }
+
+    #[test]
+    fn a_file_of_a_newer_app_is_refused_in_words_the_player_understands() {
+        let file = temporary("newer");
+        let db = Store::open(&file).unwrap().db;
+        db.pragma_update(None, "user_version", 2).unwrap();
+        drop(db);
+        let Err(SourceError::Storage(reason)) = Store::open(&file) else {
+            panic!("the newer file was opened")
+        };
+        assert_eq!(reason, "file này của bản ứng dụng mới hơn");
+        std::fs::remove_file(file).unwrap();
     }
 }
