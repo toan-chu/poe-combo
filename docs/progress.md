@@ -109,3 +109,25 @@ Người dùng yêu cầu thiết kế lại toàn bộ giao diện theo hai hì
 - File EXE có giao diện này chưa chạy trên Windows.
 - Phông khi xem thử rộng hơn Segoe UI, nên chữ trên máy thật sẽ hẹp hơn một chút.
 
+
+## v0.2.0, 23/12/2026
+
+Bản phát hành đầu tiên có XèngPOE và Soft UI. Gồm mọi thay đổi của các nhánh `xengpoe`, `xengpoe-sua-tai-kho`, `xengpoe-giao-dien` và `soft-ui`.
+
+**Nghiệm thu.** Người dùng tự dựng bản release từ `soft-ui` bằng Rust 1.99.1 (MSVC) và chạy trên Windows lúc 14:21: giao diện đúng thiết kế, tải được dữ liệu kho.
+
+**Đổi cho bản phát hành**
+
+- Số phiên bản là 0.2.0, cũng là số mà User-Agent của XèngPOE ghi.
+- File EXE dựng trên máy người dùng cần `VCRUNTIME140.dll`, nên không mở được trên Windows chưa cài Visual C++ Redistributable. `.cargo/config.toml` gộp thư viện đó vào EXE khi dựng bằng MSVC. Thư viện C duy nhất trong app là SQLite, và nó tự theo cấu hình này.
+- README viết lại phần XèngPOE, thêm khuyến cáo, kiến trúc, công nghệ và cách phát hành. Bỏ câu về banner cũ, vì ảnh đó không còn trong repo.
+
+**Đã kiểm**
+
+- `cargo test --locked` đạt 178/178. Định dạng và lint đạt. Vẫn chạy qua Wine với bộ công cụ GNU.
+
+**Chưa kiểm**
+
+- Bản dựng MSVC với cấu hình mới. Chỉ dựng được trên Windows.
+- GitHub Actions cho mọi thay đổi sau v0.1.0.
+- Combo trong Path of Exile 2 với bản này.
