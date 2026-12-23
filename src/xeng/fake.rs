@@ -4,6 +4,12 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// How long a check waits for the background thread before it gives up. Only a check that fails
+/// takes this long. A refresh with new prices flushes the file some 55 times in a row, so on a
+/// slow disk it takes many seconds.
+pub const PATIENCE: Duration = Duration::from_secs(60);
 
 /// Sleeping only moves the hands forward.
 #[derive(Clone, Default)]

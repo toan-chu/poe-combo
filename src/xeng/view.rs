@@ -839,10 +839,16 @@ mod tests {
         }
         fn wait(&mut self, part: &str) {
             let start = Instant::now();
-            while !has(&self.show(), part) {
+            loop {
+                let all = self.show();
+                if has(&all, part) {
+                    return;
+                }
+                let texts = || all.iter().map(|seen| &seen.text).collect::<Vec<_>>();
                 assert!(
-                    start.elapsed() < Duration::from_secs(5),
-                    "{part} never appeared"
+                    start.elapsed() < PATIENCE,
+                    "{part} never appeared, only {:?}",
+                    texts()
                 );
                 std::thread::sleep(Duration::from_millis(5));
             }

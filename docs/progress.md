@@ -125,9 +125,14 @@ Bản phát hành đầu tiên có XèngPOE và Soft UI. Gồm mọi thay đổi
 **Đã kiểm**
 
 - `cargo test --locked` đạt 178/178. Định dạng và lint đạt. Vẫn chạy qua Wine với bộ công cụ GNU.
+- Người dùng dựng bản release bằng MSVC lúc 15:09 với cấu hình mới: EXE ghi 0.2.0, không còn cần `VCRUNTIME140.dll` và chỉ dùng DLL có sẵn của Windows.
+
+**Lần chạy GitHub Actions đầu tiên** đạt định dạng và lint, nhưng hỏng 1 trên 178 phép thử: `changing_the_account_stops_the_old_refresh_and_keeps_its_history` hết 5 giây mà trang chưa tải xong.
+
+- Nguyên nhân: phép thử giới hạn thời gian quá sát. Một lần tải có bảng giá mới ghi xuống đĩa khoảng 55 lần liền nhau, nên trên đĩa chậm mất hơn 5 giây. Làm chậm mỗi lần ghi thêm 100 ms thì hỏng đúng phép thử đó, cùng dòng và cùng thông báo, và một phép thử khác chờ cùng kiểu.
+- Đã sửa: các phép thử chờ tối đa 60 giây. Trang hiện ra lúc nào thì đi tiếp lúc đó, nên lần chạy bình thường không lâu hơn. Khi hỏng thì báo luôn trang đang hiện gì.
+- Với đĩa chậm như trên, và cả khi máy bận gấp bốn, đều đạt 178/178. Chỉ sửa phép thử, app không đổi.
 
 **Chưa kiểm**
 
-- Bản dựng MSVC với cấu hình mới. Chỉ dựng được trên Windows.
-- GitHub Actions cho mọi thay đổi sau v0.1.0.
 - Combo trong Path of Exile 2 với bản này.

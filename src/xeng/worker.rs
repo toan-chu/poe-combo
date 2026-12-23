@@ -446,7 +446,7 @@ mod tests {
     fn wait_for(worker: &Worker, wanted: impl Fn(&Event) -> bool) -> Vec<Event> {
         let (start, mut seen) = (Instant::now(), vec![]);
         while !seen.iter().any(&wanted) {
-            assert!(start.elapsed() < Duration::from_secs(5), "{seen:?}");
+            assert!(start.elapsed() < PATIENCE, "{seen:?}");
             seen.extend(worker.events());
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -496,7 +496,7 @@ mod tests {
         assert!(store.history(profile.id).unwrap().is_empty());
         drop(store);
         // The thread closes the file on its own time.
-        while std::fs::remove_file(&file).is_err() && start.elapsed() < Duration::from_secs(5) {
+        while std::fs::remove_file(&file).is_err() && start.elapsed() < PATIENCE {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(!file.exists());
