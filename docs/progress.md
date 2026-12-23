@@ -58,21 +58,22 @@ Làm theo [spec](specs/2026-12-22-xengpoe.md) và [plan](plan/2026-12-22-xengpoe
 
 ## XèngPOE, sửa sau lần chạy thật, 23/12/2026
 
-Người dùng chạy bản release trên Windows. Lúc 00:19, app tải được 49 món trong Merchant's Tab, nên phần gọi trang giao dịch và poe.ninja thật chạy đúng. Sau khi người dùng để thêm currency tab ở chế độ Public, app bị trang giao dịch chặn 600 giây lúc 01:11 và 08:13, không lần nào tải xong.
+Người dùng chạy bản release trên Windows. Lúc 00:19, app tải được 49 món trong Merchant's Tab, nên phần gọi trang giao dịch và poe.ninja thật chạy đúng. Sau khi người dùng để thêm các tab khác ở chế độ Public, app bị trang giao dịch chặn 600 giây lúc 01:11 và 08:13, không lần nào tải xong.
 
-**Nguyên nhân.** Trang giao dịch có một mức giới hạn không báo trong header, khoảng 9 đến 15 lượt tìm trong 5 phút. Kho vừa quá 100 món thì app cần từ 10 lượt tìm trở lên. Bị chặn xong, app đọc lại từ đầu rồi lại bị chặn.
+**Nguyên nhân.** Trang giao dịch có những mức giới hạn không báo trong header, tính cả lượt tìm lẫn lượt đọc. Bản cũ cần khoảng 35 lượt gọi cho kho đó. Bị chặn xong, app đọc lại từ đầu rồi lại bị chặn.
 
-**Đã sửa** trên nhánh `xengpoe-sua-tai-kho`, chỉ trong `src/xeng/`. Cách đọc mới nằm ở mục 6 và 13 của [spec](specs/2026-12-22-xengpoe.md).
+**Đã sửa** trên nhánh `xengpoe-sua-tai-kho`, chỉ trong `src/xeng/`. Cách đọc mới nằm ở mục 2, 6 và 13 của [spec](specs/2026-12-22-xengpoe.md).
 
 **Đã kiểm**
 
-- `cargo test --locked` đạt 138/138, gồm 24 phép thử cũ của Combo. Định dạng và lint đạt. Vẫn chạy qua Wine.
-- Phép thử dựng lại đúng lỗi (49 món trong Merchant's Tab, 90 chồng currency, trang giả chặn từ lượt tìm thứ 9) hỏng với bản cũ và đạt với bản sửa.
-- 400 kho ngẫu nhiên, đủ loại đồ, trang giả có mức ẩn: không lần nào bị chặn, không sót món, số lượng khớp từng món.
-- Chạy app qua Wine với trang giả theo giờ thật: 139 món mất khoảng 14 giây. Bị chặn thì đếm ngược. Bấm Dừng rồi Tải lại không gọi sớm.
-- Bộ lọc `stack_size` và `fee` có trong danh sách bộ lọc hiện tại của trang giao dịch.
+- Chạy mã đọc kho của bản sửa với kho thật, từ dòng lệnh trên mạng của người dùng, gửi HTTP bằng curl: 232 món, 16 lượt gọi, 18 giây, không thiếu, không bị chặn. Tải lại ngay sau đó: 2 lượt gọi, nửa giây, kết quả giống hệt.
+- `cargo test --locked` đạt 157/157, gồm 24 phép thử cũ của Combo. Định dạng và lint đạt. Vẫn chạy qua Wine.
+- 400 kho ngẫu nhiên, trang giả có đủ các mức ẩn đã thấy: không lần nào bị chặn. 393 kho đủ món và đúng số lượng. 7 kho báo "Thiếu N món", đều vì có hơn 160 gem cùng loại, là thứ không có số lượng hay item level để chia trang.
+- 150 lượt thay đổi kho ngẫu nhiên: lần nào chỉ đọc món đã đổi cũng ra kết quả giống đọc lại từ đầu.
+- Chạy app qua Wine với trang giả có thành phần như kho thật, theo giờ thật: lần đầu xong trong 20 giây, bấm Tải lại hai lần, mỗi lần khoảng 1 giây.
 
 **Chưa kiểm**
 
-- Bản sửa chưa gọi trang giao dịch thật.
-- Chưa biết chính xác mức ẩn của trang, nên 8 lượt tìm trong 5 phút là con số chọn theo những lần đã thấy.
+- File EXE của bản sửa chưa chạy trên Windows.
+- Các mức ẩn chỉ đoán được từ ba lần bị chặn và những lần không bị. Lần thứ ba, lúc 09:53, là do chạy thử quá nhiều.
+- Kho có hơn 100 món cùng nhóm phải hiển thị mới chỉ chạy với trang giả.

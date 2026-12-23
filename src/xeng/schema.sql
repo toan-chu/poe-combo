@@ -5,7 +5,7 @@ CREATE TABLE profile (
   league TEXT NOT NULL,
   UNIQUE (account, league)
 );
--- profile đang chọn, đơn vị hiển thị, đã đọc cảnh báo, lúc được gọi lại trang trade
+-- profile đang chọn, đơn vị hiển thị, đã đọc cảnh báo, lúc được gọi lại trang trade, giờ các lượt gọi gần đây
 CREATE TABLE setting (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL

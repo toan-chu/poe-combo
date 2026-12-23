@@ -107,6 +107,9 @@ pub fn webp() -> Vec<u8> {
     file.into_inner()
 }
 
+/// Something the player does with the stash.
+pub type Act = fn(&mut Vec<FakeItem>);
+
 #[derive(Default)]
 pub struct FakeSite {
     pub items: Vec<FakeItem>,
@@ -121,8 +124,8 @@ pub struct FakeSite {
     pub ninja_down: bool,
     /// The site no longer sorts by the date of the last change, without saying so.
     pub undated: bool,
-    /// The last item is gone after this many searches, 0 for never.
-    pub used_up_after: usize,
+    /// What the player does as soon as that many searches have been answered.
+    pub meanwhile: Option<(usize, Act)>,
     /// The site also has limits that it never tells, and blocks every call for ten minutes.
     pub untold: bool,
     /// The calls to block for ten minutes, counted from 1.
@@ -201,8 +204,11 @@ impl Http for FakeHttp {
         } else {
             site.search(request.body.as_ref().expect("a search has a body"))
         };
-        if !reading && site.used_up_after == site.sent[0].len() {
-            site.items.pop();
+        if let Some((searches, act)) = site.meanwhile
+            && !reading
+            && searches == site.sent[0].len()
+        {
+            act(&mut site.items);
         }
         Ok(Response {
             status: 200,

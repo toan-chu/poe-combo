@@ -729,9 +729,13 @@ mod tests {
     }
 
     /// The items the page has a line for. Other gear is read by chance and left out later.
-    fn shown(read: &StashRead) -> usize {
+    fn page(read: &StashRead) -> Vec<&StashItem> {
         let shown = |item: &&StashItem| !item.rarity.is_gear() || item.ask.is_some();
-        read.items.iter().filter(shown).count()
+        read.items.iter().filter(shown).collect()
+    }
+
+    fn shown(read: &StashRead) -> usize {
+        page(read).len()
     }
 
     /// 88 things like the stash of the trial: 41 currency, 1 rare in an ordinary tab, and 41 rares
@@ -906,7 +910,7 @@ mod tests {
     #[test]
     fn something_used_up_between_two_searches_is_not_missing() {
         let http = FakeHttp::with(currency_tab());
-        http.site.lock().unwrap().used_up_after = 1;
+        http.site.lock().unwrap().meanwhile = Some((1, |items| drop(items.pop())));
         let read = read(&http).unwrap();
         assert_eq!((read.items.len(), read.found, read.missing), (138, 138, 0));
         assert!(http.clock.now() < 60_000);
@@ -1200,28 +1204,19 @@ mod tests {
         }
     }
 
-    /// What the page would show, in an order that does not depend on how it was read.
-    fn page(read: &StashRead) -> Vec<StashItem> {
-        let shown = |item: &&StashItem| !item.rarity.is_gear() || item.ask.is_some();
-        let mut shown: Vec<_> = read.items.iter().filter(shown).cloned().collect();
-        shown.sort_by(|a, b| a.id.cmp(&b.id));
-        shown
-    }
-
     #[test]
     fn a_second_refresh_looks_only_at_what_has_changed() {
         for (items, first) in [(first_large(), (5, 11)), (small(), (1, 9))] {
             let mut app = App::new(items);
-            let before = page(&app.read());
+            let mut expected = app.read();
             assert_eq!(app.cost(), first);
             app.after(20, |items, now| {
                 (items[1].stack, items[1].changed_at) = (900, now);
             });
-            let after = page(&app.read());
+            let after = app.read();
             assert_eq!(app.cost(), (1, 1));
-            let mut expected = before;
-            expected[1].quantity = 900;
-            assert_eq!(after, expected);
+            expected.items[1].quantity = 900;
+            assert_eq!(page(&after), page(&expected));
         }
     }
 
@@ -1241,7 +1236,7 @@ mod tests {
             });
         });
         let read = app.read();
-        assert_eq!((page(&read).len(), read.found, read.missing), (101, 234, 0));
+        assert_eq!((shown(&read), read.found, read.missing), (101, 234, 0));
         assert_eq!(app.cost(), (1, 1));
     }
 
@@ -1253,7 +1248,7 @@ mod tests {
         app.after(20, |items, _| drop(items.remove(3)));
         let read = app.read();
         assert!(!read.items.iter().any(|item| item.id == id(3)));
-        assert_eq!((page(&read).len(), read.found, read.missing), (99, 231, 0));
+        assert_eq!((shown(&read), read.found, read.missing), (99, 231, 0));
         assert_eq!(app.cost(), (5, 1));
         // One in and one out leave the same number.
         app.after(20, |items, now| {
@@ -1267,6 +1262,16 @@ mod tests {
         let has = |number| read.items.iter().any(|item| item.id == id(number));
         assert_eq!((has(4), has(900), read.missing), (false, true, 0));
         assert_eq!(app.cost(), (5, 1));
+    }
+
+    #[test]
+    fn something_that_came_during_a_refresh_does_not_hide_what_goes_after_it() {
+        let mut app = App::new(first_large());
+        let come: Act = |items| items.push(orb(900, "Mirror of Kalandra", 1));
+        app.http.site.lock().unwrap().meanwhile = Some((1, come));
+        assert_eq!(shown(&app.read()), 101);
+        app.after(20, |items, _| drop(items.remove(3)));
+        assert_eq!(shown(&app.read()), 100);
     }
 
     #[test]
@@ -1371,7 +1376,7 @@ mod tests {
         );
         assert_eq!(app.cost(), (3, 6));
         let read = app.read();
-        assert_eq!((page(&read).len(), read.found, read.missing), (100, 232, 0));
+        assert_eq!((shown(&read), read.found, read.missing), (100, 232, 0));
         // One of these six looks for changes, the other five read the rest.
         assert_eq!(app.cost(), (5, 6));
     }
