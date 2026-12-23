@@ -1,9 +1,9 @@
 //! Asks whose stash to read, and warns before the player shows it to everyone.
 
-use super::boxes::line;
 use super::*;
 use crate::appearance::{self, GOLD, MUTED, RED};
-use eframe::egui::{Align, Button, ComboBox, Label, Layout, RichText, TextEdit, Ui, vec2};
+use crate::soft::{self, Lamp, line};
+use eframe::egui::{Align, ComboBox, Label, Layout, Margin, RichText, TextEdit, Ui, vec2};
 
 const WIDTH: f32 = 660.0;
 const MARGIN: i8 = 20;
@@ -54,12 +54,10 @@ impl Setup {
         let beside = (ui.available_width() - width) / 2.0 - f32::from(MARGIN);
         let form = ui.horizontal_top(|ui| {
             ui.add_space(beside);
-            let panel = appearance::settings_panel().inner_margin(MARGIN);
-            let form = panel.show(ui, |ui| {
+            soft::cover_around(ui, Margin::same(MARGIN), |ui| {
                 ui.set_width(width);
                 ui.vertical(|ui| self.form(ui, can_cancel)).inner
-            });
-            form.inner
+            })
         });
         form.inner
     }
@@ -69,9 +67,8 @@ impl Setup {
         field(ui, "Tên tài khoản", |ui| {
             let account = TextEdit::singleline(&mut self.account)
                 .hint_text("TenTaiKhoan#1234")
-                .desired_width(FIELD)
                 .char_limit(100);
-            ui.add(account);
+            soft::field(ui, vec2(FIELD, 32.0), Margin::symmetric(14, 6), account);
         });
         field(ui, "Mùa giải", |ui| {
             if self.season(ui) {
@@ -79,34 +76,44 @@ impl Setup {
             }
         });
         ui.add_space(4.0);
-        ui.label(
+        soft::text(
+            ui,
             RichText::new("Trước khi để kho ở chế độ công khai")
                 .font(appearance::heading_vi(20.0))
                 .color(GOLD),
         );
-        for warning in WARNINGS {
-            ui.horizontal_top(|ui| {
-                ui.label("·");
-                ui.add(Label::new(warning).wrap());
-            });
-        }
+        soft::well_around(ui, Margin::symmetric(14, 11), |ui| {
+            ui.set_width(ui.available_width());
+            for warning in WARNINGS {
+                ui.horizontal_top(|ui| {
+                    ui.label("·");
+                    ui.add(Label::new(warning).wrap());
+                });
+            }
+        });
         if let Some(problem) = &self.problem {
-            ui.label(RichText::new(problem).color(RED));
+            line(ui, 24.0, |ui| {
+                soft::led(ui, RED);
+                soft::text(ui, RichText::new(problem));
+            });
         }
         ui.add_space(4.0);
         line(ui, 36.0, |ui| {
-            ui.checkbox(&mut self.understood, "Tôi đã hiểu");
+            soft::tick(ui, &mut self.understood, "Tôi đã hiểu");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let account = self.account.trim();
                 let ready = self.understood && !account.is_empty() && !self.league.is_empty();
-                let save = appearance::primary("Lưu và tải kho");
-                if ui.add_enabled(ready, save).clicked() {
+                let save = Lamp::new("Lưu và tải kho").lit(ready);
+                if ui
+                    .add_enabled(ready, save.min_size(vec2(140.0, 34.0)))
+                    .clicked()
+                {
                     choice = Choice::Save {
                         account: account.to_owned(),
                         league: self.league.clone(),
                     };
                 }
-                let cancel = Button::new("Hủy").min_size(vec2(80.0, 36.0));
+                let cancel = Lamp::new("Hủy").min_size(vec2(80.0, 34.0));
                 if can_cancel && ui.add(cancel).clicked() {
                     choice = Choice::Cancel;
                 }
@@ -129,14 +136,18 @@ impl Setup {
             return false;
         }
         if !self.league.is_empty() {
-            ui.label(&self.league);
+            soft::text(ui, RichText::new(&self.league));
         }
         if self.leagues.is_none() {
-            ui.label(RichText::new("Đang lấy danh sách mùa giải").color(MUTED));
+            soft::text(
+                ui,
+                RichText::new("Đang lấy danh sách mùa giải").color(MUTED),
+            );
             return false;
         }
-        ui.label(RichText::new("Không lấy được danh sách mùa giải").color(RED));
-        ui.button("Thử lại").clicked()
+        soft::led(ui, RED);
+        soft::text(ui, RichText::new("Không lấy được danh sách"));
+        ui.add(Lamp::new("Thử lại")).clicked()
     }
 }
 
@@ -144,7 +155,7 @@ impl Setup {
 fn field(ui: &mut Ui, label: &str, contents: impl FnOnce(&mut Ui)) {
     line(ui, 30.0, |ui| {
         let start = ui.cursor().left() + LABEL;
-        ui.label(label);
+        soft::text(ui, RichText::new(label));
         ui.add_space(start - ui.cursor().left());
         contents(ui);
     });

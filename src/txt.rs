@@ -1,4 +1,6 @@
+use crate::appearance::{BACKGROUND, GOLD, MUTED, heading, progress_bar, status_color};
 use crate::combo::Status;
+use crate::soft::{self, Lamp};
 use crate::windows_input::{Shared, TEST_TITLE, focused_own_window};
 use eframe::egui::{self, RichText, ViewportClass};
 use std::fs;
@@ -47,7 +49,9 @@ impl Txt {
                     test.window = Some(window);
                 }
             }
-            egui::CentralPanel::default().show(ui, |ui| {
+            let page = egui::Frame::new().fill(BACKGROUND).inner_margin(16);
+            egui::CentralPanel::default().frame(page).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 9.0;
                 let (status, runs, log) = {
                     let control = shared.lock().expect("controls");
                     (
@@ -56,12 +60,13 @@ impl Txt {
                         control.log.clone(),
                     )
                 };
-                ui.heading("TXT test");
+                let title = RichText::new("TXT test").font(heading(24.0)).color(GOLD);
+                ui.label(title);
                 ui.label(format!(
                     "Press {toggle} to arm. Enter or leaving this window pauses."
                 ));
-                ui.horizontal(|ui| {
-                    if ui.button("Open TXT").clicked() {
+                soft::line(ui, 32.0, |ui| {
+                    if ui.add(Lamp::new("Open TXT")).clicked() {
                         shared
                             .lock()
                             .expect("controls")
@@ -84,7 +89,7 @@ impl Txt {
                         }
                         self.focus_editor = true;
                     }
-                    if ui.button("Save TXT as…").clicked() {
+                    if ui.add(Lamp::new("Save TXT as…")).clicked() {
                         shared
                             .lock()
                             .expect("controls")
@@ -118,25 +123,28 @@ impl Txt {
                         }
                         self.focus_editor = true;
                     }
-                    let action = if matches!(status, Status::Ready | Status::Running) {
-                        "Pause"
-                    } else {
-                        "Arm"
-                    };
-                    if ui.button(action).clicked() {
+                    let armed = matches!(status, Status::Ready | Status::Running);
+                    let action = if armed { "Pause" } else { "Arm" };
+                    if ui.add(Lamp::new(action).lit(armed)).clicked() {
                         shared.lock().expect("controls").toggle();
                         self.focus_editor = true;
                     }
-                    ui.label(RichText::new(status.label()).color(crate::appearance::GOLD));
+                    soft::chip(ui, |ui| {
+                        soft::led(ui, status_color(status));
+                        ui.label(status.label());
+                    });
                 });
-                ui.horizontal(|ui| {
-                    for (slot, run) in runs.iter().enumerate() {
-                        if let Some(run) = run {
-                            ui.label(format!("Combo {}", slot + 1));
-                            ui.add(crate::appearance::progress_bar(run));
+                if runs.iter().any(Option::is_some) {
+                    soft::line(ui, 32.0, |ui| {
+                        for (slot, run) in runs.iter().enumerate() {
+                            let Some(run) = run else { continue };
+                            soft::chip(ui, |ui| {
+                                ui.label(format!("Combo {}", slot + 1));
+                                progress_bar(ui, run, 110.0);
+                            });
                         }
-                    }
-                });
+                    });
+                }
                 // Shows what the app heard, so a key that does nothing can be explained.
                 ui.label(
                     RichText::new(if log.is_empty() {
@@ -144,7 +152,7 @@ impl Txt {
                     } else {
                         log.iter().cloned().collect::<Vec<_>>().join("   ·   ")
                     })
-                    .color(crate::appearance::MUTED)
+                    .color(MUTED)
                     .size(12.0),
                 );
                 if let Some(name) = self.file.as_deref().and_then(|path| path.file_name()) {
@@ -153,15 +161,18 @@ impl Txt {
                 if !self.message.is_empty() {
                     ui.label(&self.message);
                 }
-                let editor = egui::TextEdit::multiline(&mut self.text)
-                    .font(egui::TextStyle::Monospace)
-                    .hint_text("Keyboard output appears here.")
-                    .id_salt("txt-edit");
-                let response = ui.add_sized(ui.available_size(), editor);
-                if self.focus_editor {
-                    response.request_focus();
-                    self.focus_editor = false;
-                }
+                soft::well(ui, egui::vec2(12.0, 10.0), |ui| {
+                    let editor = egui::TextEdit::multiline(&mut self.text)
+                        .font(egui::TextStyle::Monospace)
+                        .hint_text("Keyboard output appears here.")
+                        .frame(egui::Frame::NONE)
+                        .id_salt("txt-edit");
+                    let response = ui.add_sized(ui.available_size(), editor);
+                    if self.focus_editor {
+                        response.request_focus();
+                        self.focus_editor = false;
+                    }
+                });
             });
             true
         })

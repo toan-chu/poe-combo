@@ -1,4 +1,4 @@
-//! The frame of a box, and the boxes with the total, its history and the exchange rate.
+//! The boxes with the total, its history and the exchange rate.
 
 use super::orbs::{BODY, Ink, Orbs, SMALL};
 use super::rows::vanished;
@@ -6,17 +6,19 @@ use super::store::Point;
 use super::text::{Unit, change, day_and_hour, difference, local_time, midnight, number};
 use super::value::{Line, Snapshot, total};
 use crate::appearance::{self, GOLD, GREEN, LINE, MUTED, RED};
+use crate::soft::{self, Lamp, line};
 use eframe::egui::{
-    Align, Button, Color32, FontId, Image, Layout, PopupAnchor, Rangef, Rect, RichText, Sense,
-    StrokeKind, Tooltip, Ui, UiBuilder, Vec2, vec2,
+    Align, Color32, FontId, Layout, PopupAnchor, Rangef, RichText, Sense, Tooltip, Ui, Vec2, vec2,
 };
 use egui_plot::{AxisHints, GridMark, HoverPosition, Plot, PlotPoints, Points};
 use std::cell::Cell;
 
 /// A stash that is no longer there.
 pub const FADED: Color32 = Color32::from_rgb(118, 128, 139);
-/// Between the frame of a box and what is inside.
-pub const INSIDE: Vec2 = vec2(14.0, 12.0);
+/// Between the edge of a box and what is on it.
+pub const INSIDE: Vec2 = vec2(12.0, 10.0);
+/// Between the edge of a sunken place and the figures in it.
+pub const SUNK: Vec2 = vec2(10.0, 7.0);
 
 /// The line with the title of a box.
 pub const TITLE: f32 = 28.0;
@@ -27,38 +29,9 @@ const NOTE: f32 = 17.0;
 /// Stands for an amount nobody knows. It counts as nothing.
 pub const UNKNOWN: &str = "N/A";
 
-/// One box at an exact place. Nothing inside can push the rest of the page around.
-pub fn boxed(ui: &mut Ui, place: Rect, name: &str, margin: Vec2, contents: impl FnOnce(&mut Ui)) {
-    let look = appearance::settings_panel();
-    ui.painter().rect(
-        place,
-        look.corner_radius,
-        look.fill,
-        look.stroke,
-        StrokeKind::Inside,
-    );
-    // Two boxes without a name of their own would mix up what they remember.
-    let inside = UiBuilder::new()
-        .id_salt(name)
-        .max_rect(place.shrink2(margin));
-    let mut inside = ui.new_child(inside);
-    inside.spacing_mut().item_spacing.y = 0.0;
-    contents(&mut inside);
-}
-
-/// One line of an exact height, so a box keeps its size whatever the fonts on this computer.
-pub fn line(ui: &mut Ui, height: f32, contents: impl FnOnce(&mut Ui)) {
-    let size = vec2(ui.available_width(), height);
-    let (place, _) = ui.allocate_exact_size(size, Sense::hover());
-    let inside = UiBuilder::new()
-        .max_rect(place)
-        .layout(Layout::left_to_right(Align::Center));
-    contents(&mut ui.new_child(inside));
-}
-
 pub fn title(ui: &mut Ui, text: &str) {
     let font = appearance::heading_vi(20.0);
-    ui.label(RichText::new(text).font(font).color(GOLD));
+    soft::text(ui, RichText::new(text).font(font).color(GOLD));
 }
 
 /// What a stash is called on the page. The game lets a player leave the name empty.
@@ -76,7 +49,7 @@ fn text_line(ui: &mut Ui, orbs: Orbs, height: f32, text: &str, ink: Ink) {
 
 /// The height of the box with the total when it carries this many notes.
 pub fn total_height(notes: usize) -> f32 {
-    2.0 * INSIDE.y + TITLE + AMOUNT + CHANGE + NOTE * (1 + notes) as f32
+    2.0 * (INSIDE.y + SUNK.y) + TITLE + AMOUNT + CHANGE + NOTE * (1 + notes) as f32
 }
 
 /// What is missing. True marks the stashes that vanished since the refresh before.
@@ -115,33 +88,35 @@ pub fn total_box(
     orbs: Orbs,
 ) {
     line(ui, TITLE, |ui| title(ui, "Tổng giá trị"));
-    let priced = now.filter(|now| now.chaos_per_divine > 0.0);
-    let worth = |of: &Snapshot| amount(total(&of.list), of.chaos_per_divine, unit);
-    line(ui, AMOUNT, |ui| {
-        let text = priced.map_or_else(|| UNKNOWN.to_owned(), worth);
-        as_large_as_fits(ui, orbs, &text, 27.0);
-    });
-    match (priced, before) {
-        (Some(now), Some(before)) => {
-            let value = |of: &Snapshot| unit.convert(total(&of.list), of.chaos_per_divine);
-            let (now, then) = (value(now), value(before));
-            let color = match difference(now, then) {
-                more if more > 0.0 => GREEN,
-                less if less < 0.0 => RED,
-                _ => MUTED,
-            };
-            text_line(ui, orbs, CHANGE, &change(now, then), Ink { color, ..BODY });
-            let time = local_time(before.finished_at);
-            let text = format!("Lần trước {} · {time}", worth(before));
-            text_line(ui, orbs, NOTE, &text, SMALL);
+    soft::well(ui, SUNK, |ui| {
+        let priced = now.filter(|now| now.chaos_per_divine > 0.0);
+        let worth = |of: &Snapshot| amount(total(&of.list), of.chaos_per_divine, unit);
+        line(ui, AMOUNT, |ui| {
+            let text = priced.map_or_else(|| UNKNOWN.to_owned(), worth);
+            as_large_as_fits(ui, orbs, &text, 27.0);
+        });
+        match (priced, before) {
+            (Some(now), Some(before)) => {
+                let value = |of: &Snapshot| unit.convert(total(&of.list), of.chaos_per_divine);
+                let (now, then) = (value(now), value(before));
+                let color = match difference(now, then) {
+                    more if more > 0.0 => GREEN,
+                    less if less < 0.0 => RED,
+                    _ => MUTED,
+                };
+                text_line(ui, orbs, CHANGE, &change(now, then), Ink { color, ..BODY });
+                let time = local_time(before.finished_at);
+                let text = format!("Lần trước {} · {time}", worth(before));
+                text_line(ui, orbs, NOTE, &text, SMALL);
+            }
+            (Some(_), None) => text_line(ui, orbs, NOTE, "Chưa có lần trước để so sánh", SMALL),
+            (None, _) => {}
         }
-        (Some(_), None) => text_line(ui, orbs, NOTE, "Chưa có lần trước để so sánh", SMALL),
-        (None, _) => {}
-    }
-    for (text, gone) in now.map_or_else(Vec::new, |now| notes(now, before, unit)) {
-        let ink = if gone { faded(SMALL) } else { SMALL };
-        text_line(ui, orbs, NOTE, &text, ink);
-    }
+        for (text, gone) in now.map_or_else(Vec::new, |now| notes(now, before, unit)) {
+            let ink = if gone { faded(SMALL) } else { SMALL };
+            text_line(ui, orbs, NOTE, &text, ink);
+        }
+    });
 }
 
 /// For what is no longer there.
@@ -163,6 +138,10 @@ fn as_large_as_fits(ui: &mut Ui, orbs: Orbs, text: &str, size: f32) {
 /// The total after every refresh, each at its own exchange rate.
 pub fn chart_box(ui: &mut Ui, history: &[Point], unit: Unit, orbs: Orbs) {
     line(ui, TITLE, |ui| title(ui, "Biểu đồ"));
+    soft::well(ui, SUNK, |ui| curve(ui, history, unit, orbs));
+}
+
+fn curve(ui: &mut Ui, history: &[Point], unit: Unit, orbs: Orbs) {
     let [first, .., last] = history else {
         let text = "Cần ít nhất 2 lần tải để vẽ biểu đồ";
         text_line(ui, orbs, NOTE, text, SMALL);
@@ -208,6 +187,9 @@ pub fn chart_box(ui: &mut Ui, history: &[Point], unit: Unit, orbs: Orbs) {
         .allow_axis_zoom_drag(false)
         .allow_double_click_reset(false)
         .show_crosshair(false)
+        .show_background(false)
+        // Room for the highest and the lowest dot, however low the box is.
+        .set_margin_fraction(vec2(0.04, 0.12))
         .grid_color(LINE)
         .custom_x_axes(vec![axis(times)])
         .custom_y_axes(vec![axis(amounts)])
@@ -305,24 +287,24 @@ pub fn rate_box(ui: &mut Ui, chaos_per_divine: f64, unit: Unit, orbs: Orbs) -> U
     line(ui, TITLE, |ui| {
         title(ui, "Tỷ giá");
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.spacing_mut().button_padding.y = 3.0;
-            for choice in [Unit::Chaos, Unit::Divine] {
-                let (chosen, name) = (choice == unit, choice.label());
+            ui.spacing_mut().button_padding.y = 2.0;
+            let button = |choice: Unit| {
+                let name = choice.label();
                 let button = match orbs.picture(choice) {
-                    Some(picture) => {
-                        let size = Vec2::splat(20.0);
-                        let picture = Image::from_texture(picture).fit_to_exact_size(size);
-                        Button::selectable(chosen, picture.alt_text(name))
-                    }
-                    None => Button::selectable(chosen, name),
+                    Some(picture) => Lamp::picture(name, picture),
+                    None => Lamp::new(name),
                 };
-                let button = ui.add(button.min_size(vec2(44.0, 26.0)));
-                if button.on_hover_text(name).clicked() {
-                    wanted = choice;
-                }
-            }
+                (choice, button.min_size(vec2(48.0, 26.0)))
+            };
+            let buttons = [Unit::Chaos, Unit::Divine].map(button);
+            wanted = soft::choose(ui, "unit", unit, buttons);
         });
     });
+    soft::well(ui, SUNK, |ui| rates(ui, chaos_per_divine, orbs));
+    wanted
+}
+
+fn rates(ui: &mut Ui, chaos_per_divine: f64, orbs: Orbs) {
     let known = |rate: f64| {
         if chaos_per_divine > 0.0 {
             number(rate)
@@ -335,7 +317,6 @@ pub fn rate_box(ui: &mut Ui, chaos_per_divine: f64, unit: Unit, orbs: Orbs) -> U
     text_line(ui, orbs, 22.0, &text, BODY);
     let text = format!("1 {chaos} = {} {divine}", known(1.0 / chaos_per_divine));
     text_line(ui, orbs, 18.0, &text, SMALL);
-    wanted
 }
 
 #[cfg(test)]

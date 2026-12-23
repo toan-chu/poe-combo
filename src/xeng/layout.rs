@@ -3,13 +3,13 @@
 use eframe::egui::{Rect, pos2, vec2};
 
 /// Between two boxes.
-pub const GAP: f32 = 8.0;
+pub const GAP: f32 = 14.0;
 /// The bar above the boxes, which does not scroll with them.
 pub const BAR: f32 = 76.0;
 /// One line of either list.
 pub const ROW: f32 = 28.0;
 /// The box with the exchange rate.
-pub const RATE: f32 = 92.0;
+pub const RATE: f32 = 104.0;
 
 /// So much of the box below the first four stays in view, enough to read its title.
 const PEEK: f32 = 44.0;
@@ -35,7 +35,7 @@ pub struct Bar {
 
 /// The search is in the middle of the page however long the texts beside it are.
 pub fn bar(whole: Rect) -> Bar {
-    let inside = whole.shrink2(vec2(14.0, 10.0));
+    let inside = whole.shrink2(vec2(14.0, 7.0));
     let half = (whole.width() * 0.14).round().clamp(120.0, 210.0);
     let search = Rect::from_center_size(whole.center(), vec2(2.0 * half, 34.0));
     let (rest, button) = inside.split_left_right_at_x(inside.right() - inside.height());
@@ -52,7 +52,7 @@ pub fn bar(whole: Rect) -> Bar {
 /// `area` is what can be seen below the bar. `total` and `sale` are the heights those two boxes
 /// need. The chart takes what is left of its column.
 pub fn bento(area: Rect, total: f32, sale: f32) -> Bento {
-    let width = (area.width() * 0.33).clamp(300.0, 420.0);
+    let width = (area.width() * 0.33).round().clamp(300.0, 420.0);
     let bottom = area.top() + (area.height() - PEEK).max(SHORTEST);
     let in_column =
         |top, bottom| Rect::from_min_max(pos2(area.left(), top), pos2(area.left() + width, bottom));
@@ -100,11 +100,12 @@ mod tests {
     fn the_first_screen_shows_four_boxes_and_the_title_of_the_fifth() {
         for (width, height, left, group) in [
             (920.0, 600.0, 300.0, 420.0),
-            (1040.0, 700.0, 332.64, 436.0),
-            (1500.0, 950.0, 420.0, 686.0),
+            (1040.0, 700.0, 333.0, 430.0),
+            (1500.0, 950.0, 420.0, 680.0),
         ] {
-            let area = Rect::from_min_max(pos2(16.0, 204.0), pos2(width - 16.0, height - 16.0));
-            let at = bento(area, 142.0, 200.0);
+            let top = 120.0 + BAR + GAP;
+            let area = Rect::from_min_max(pos2(16.0, top), pos2(width - 16.0, height - 16.0));
+            let at = bento(area, 135.0, 200.0);
             assert!((at.total.width() - left).abs() < 0.1 && at.total.width() == at.chart.width());
             assert_eq!(
                 (at.list.height(), at.rate.bottom()),
@@ -116,13 +117,13 @@ mod tests {
                     at.rate.top() - at.chart.bottom(),
                     at.list.left() - at.total.right()
                 ),
-                (8.0, 8.0, 8.0)
+                (GAP, GAP, GAP)
             );
             assert_eq!(
                 (at.sale.top(), at.sale.width()),
-                (at.list.bottom() + 8.0, area.width())
+                (at.list.bottom() + GAP, area.width())
             );
-            assert!(at.chart.height() >= 170.0);
+            assert!(at.chart.height() >= 150.0);
         }
     }
 }

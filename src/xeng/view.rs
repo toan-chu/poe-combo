@@ -1,6 +1,6 @@
 //! The XèngPOE page: shows what the store holds and tells the worker what to do.
 
-use super::boxes::{self, INSIDE, boxed};
+use super::boxes::{self, INSIDE};
 use super::button::refresh_button;
 use super::http::WebHttp;
 use super::icons::decode;
@@ -15,9 +15,11 @@ use super::value::Snapshot;
 use super::worker::{Connect, Event, Worker};
 use super::*;
 use crate::appearance::{self, GOLD, MUTED, RED};
+use crate::soft::{self, Lamp};
 use eframe::egui::{
-    self, Align, Label, Layout, Margin, Rect, RichText, ScrollArea, Sense, TextEdit, TextureFilter,
-    TextureHandle, TextureOptions, Ui, UiBuilder, Vec2, load::SizedTexture, pos2, vec2,
+    self, Align, Label, Layout, Margin, Rect, RichText, ScrollArea, Sense, Stroke, TextEdit,
+    TextureFilter, TextureHandle, TextureOptions, Ui, UiBuilder, Vec2, load::SizedTexture, pos2,
+    vec2,
 };
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -304,9 +306,10 @@ impl Desk {
         if let Some(notice) = &self.notice {
             let size = vec2(ui.available_width(), NOTICE);
             let (place, _) = ui.allocate_exact_size(size, Sense::hover());
-            boxed(ui, place, "notice", vec2(INSIDE.x, 0.0), |ui| {
-                boxes::line(ui, NOTICE, |ui| {
-                    ui.add(Label::new(RichText::new(notice).color(RED)).truncate());
+            soft::cover(ui, place, "notice", vec2(INSIDE.x, 0.0), |ui| {
+                soft::line(ui, NOTICE, |ui| {
+                    soft::led(ui, RED);
+                    ui.add(Label::new(notice).truncate());
                 });
             });
         }
@@ -368,19 +371,19 @@ impl Desk {
                 boxes::total_height(notes),
                 sale_height(sale.rows().rows.len()),
             );
-            boxed(ui, at.total, "total", INSIDE, |ui| {
+            soft::cover(ui, at.total, "total", INSIDE, |ui| {
                 boxes::total_box(ui, now, before, self.unit, orbs);
             });
-            boxed(ui, at.chart, "chart", INSIDE, |ui| {
+            soft::cover(ui, at.chart, "chart", INSIDE, |ui| {
                 boxes::chart_box(ui, &self.history, self.unit, orbs);
             });
             let mut unit = self.unit;
-            boxed(ui, at.rate, "rate", INSIDE, |ui| {
+            soft::cover(ui, at.rate, "rate", INSIDE, |ui| {
                 unit = boxes::rate_box(ui, rate, self.unit, orbs);
             });
             let (mut in_list, mut in_sale) = (Clicked::default(), Clicked::default());
-            boxed(ui, at.list, "list", INSIDE, |ui| in_list = list.list(ui));
-            boxed(ui, at.sale, "sale", INSIDE, |ui| in_sale = sale.sale(ui));
+            soft::cover(ui, at.list, "list", INSIDE, |ui| in_list = list.list(ui));
+            soft::cover(ui, at.sale, "sale", INSIDE, |ui| in_sale = sale.sale(ui));
             // Without a widget of its own, since one would cover the boxes and take the pointer.
             ui.advance_cursor_after_rect(at.sale);
             ui.label(RichText::new(DISCLAIMER).size(12.0).color(MUTED));
@@ -433,17 +436,13 @@ impl Desk {
     /// Stays in place while the page scrolls.
     fn bar(&mut self, ui: &mut Ui, now: i64) {
         let (place, _) = ui.allocate_exact_size(vec2(ui.available_width(), BAR), Sense::hover());
-        boxed(ui, place, "bar", Vec2::ZERO, |ui| {
+        soft::cover(ui, place, "bar", Vec2::ZERO, |ui| {
             let at = layout::bar(place);
             self.whose(ui, at.account);
-            let search = TextEdit::singleline(&mut self.search)
-                .hint_text(SEARCH)
-                .margin(Margin::symmetric(12, 7));
-            ui.put(at.search, search);
+            self.search(ui, at.search);
             self.how_recent(ui, at.status, now);
-            let running = self.progress.is_some();
-            if refresh_button(ui, at.button, running) {
-                if running {
+            if refresh_button(ui, at.button, self.progress.as_ref()) {
+                if self.progress.is_some() {
                     self.stop();
                 } else {
                     self.refresh();
@@ -456,24 +455,41 @@ impl Desk {
     fn whose(&mut self, ui: &mut Ui, place: Rect) {
         let mut ui = ui.new_child(UiBuilder::new().max_rect(place));
         ui.spacing_mut().button_padding.y = 3.0;
-        boxes::line(&mut ui, 30.0, |ui| {
+        soft::line(&mut ui, 30.0, |ui| {
             if let Some(profile) = &self.profile {
                 ui.scope(|ui| {
                     ui.set_max_width(ui.available_width() - 60.0);
-                    ui.add(Label::new(&profile.account).truncate());
+                    soft::text(ui, RichText::new(&profile.account));
                 });
             }
-            if ui.button("Đổi").clicked() {
+            if ui.add(Lamp::new("Đổi")).clicked() {
                 let done = self.choose_account();
                 self.note(done);
             }
         });
         if let Some(profile) = &self.profile {
-            boxes::line(&mut ui, 24.0, |ui| {
+            soft::line(&mut ui, 24.0, |ui| {
                 let league = RichText::new(&profile.league).size(13.0).color(MUTED);
-                ui.add(Label::new(league).truncate());
+                soft::text(ui, league);
             });
         }
+    }
+
+    fn search(&mut self, ui: &mut Ui, place: Rect) {
+        let mut inside = ui.new_child(UiBuilder::new().max_rect(place));
+        let search = TextEdit::singleline(&mut self.search).hint_text(SEARCH);
+        let margin = Margin {
+            left: 31,
+            right: 9,
+            top: 7,
+            bottom: 7,
+        };
+        soft::field(&mut inside, place.size(), margin, search);
+        let lens = pos2(place.left() + 16.0, place.center().y - 1.5);
+        let stroke = Stroke::new(1.6, MUTED);
+        let handle = [lens + vec2(3.6, 3.6), lens + vec2(8.0, 8.0)];
+        inside.painter().circle_stroke(lens, 5.0, stroke);
+        inside.painter().line_segment(handle, stroke);
     }
 
     /// What is being read right now, or how recent the numbers are.
@@ -498,7 +514,7 @@ impl Desk {
                 .max_rect(row)
                 .layout(Layout::right_to_left(Align::Center));
             let text = RichText::new(text).size(12.0).color(color);
-            ui.new_child(inside).add(Label::new(text).truncate());
+            soft::text(&mut ui.new_child(inside), text);
             top += height;
         }
     }
@@ -571,21 +587,23 @@ fn updated(snapshot: &Snapshot) -> Vec<String> {
 
 /// The page while its file cannot be opened. True once the player asks for a new file.
 fn wants_new_file(ui: &mut Ui, error: &SourceError) -> bool {
-    let panel = appearance::settings_panel().show(ui, |ui| {
+    soft::cover_around(ui, Margin::same(18), |ui| {
         ui.set_width(ui.available_width());
         ui.label(
             RichText::new("Không mở được dữ liệu của XèngPOE")
                 .font(appearance::heading_vi(22.0))
                 .color(GOLD),
         );
-        ui.label(RichText::new(explain(error)).color(RED));
+        ui.horizontal(|ui| {
+            soft::led(ui, RED);
+            ui.label(explain(error));
+        });
         ui.label(
             "Combo vẫn chạy bình thường. Khi tạo file mới, file cũ được đổi tên chứ không bị xóa.",
         );
         ui.add_space(6.0);
-        ui.button("Tạo file mới").clicked()
-    });
-    panel.inner
+        ui.add(Lamp::new("Tạo file mới")).clicked()
+    })
 }
 
 #[cfg(test)]
@@ -740,6 +758,8 @@ mod tests {
                         let shapes = shapes.iter();
                         shapes.for_each(|shape| walk(shape, clip, address, all));
                     }
+                    // Every text on a cover has a few of them.
+                    Shape::Text(text) if text.override_text_color == Some(soft::SHADE) => {}
                     Shape::Text(text) => {
                         let (job, rect) = (&text.galley.job, text.visual_bounding_rect());
                         let format = &job.sections[0].format;
@@ -1090,6 +1110,18 @@ mod tests {
     }
 
     #[test]
+    fn only_the_circle_of_the_large_button_reacts() {
+        let mut bench = Bench::opened("circle", example());
+        let running =
+            |bench: &Bench| matches!(&bench.page.desk, Some(Ok(desk)) if desk.progress.is_some());
+        bench.show();
+        bench.click_at(bench.button() - Vec2::splat(BAR / 2.0 - 10.0));
+        assert!(!running(&bench), "that was a corner beside it");
+        bench.press();
+        assert!(running(&bench));
+    }
+
+    #[test]
     fn a_long_account_name_is_cut_before_the_button_beside_it() {
         let mut bench = Bench::opened("long-name", example());
         bench.size = vec2(920.0, 600.0);
@@ -1179,7 +1211,7 @@ mod tests {
         let mut bench = Bench::new("seasons", None);
         bench.http.site.lock().unwrap().ninja_down = true;
         bench.page.opened(&bench.ctx, NOW);
-        bench.wait("Không lấy được danh sách mùa giải");
+        bench.wait("Không lấy được danh sách");
         bench.http.site.lock().unwrap().ninja_down = false;
         bench.click("Thử lại");
         bench.wait("Conquerors of Wraeclast");
@@ -1372,7 +1404,14 @@ mod tests {
         let button = |seen: &&Seen| {
             seen.text == CHAOS && (seen.rect.center().y - title.center().y).abs() < 6.0
         };
-        bench.click_at(all.iter().find(button).unwrap().rect.center());
+        let button = all.iter().find(button).unwrap().rect.center();
+        let named = |all: &[Seen]| all.iter().filter(|seen| seen.text == "Chaos Orb").count();
+        bench.frame(vec![Input::PointerMoved(button)]);
+        for _ in 0..60 {
+            bench.frame(vec![]);
+        }
+        assert_eq!(named(&bench.show()), named(&all) + 1, "beside the pointer");
+        bench.click_at(button);
         let all = bench.show();
         after(&all, "3,155.64", CHAOS);
         after(&all, "Dump 1 10", CHAOS);
@@ -1408,7 +1447,7 @@ mod tests {
             .shapes
             .iter()
             .filter_map(|item| match &item.shape {
-                Shape::Circle(dot) => Some(dot.center),
+                Shape::Circle(dot) if dot.fill == GOLD => Some(dot.center),
                 _ => None,
             })
             .collect();
@@ -1823,7 +1862,8 @@ mod tests {
             let mut output = bench.ctx.run_ui(input, |ui| bench.page.draw(ui, NOW));
             output.textures_delta.clear();
             let circles = output.shapes.iter().map(|item| &item.shape);
-            let circles = circles.filter(|shape| matches!(shape, Shape::Circle(_)));
+            let circles =
+                circles.filter(|shape| matches!(shape, Shape::Circle(dot) if dot.fill == GOLD));
             assert_eq!(circles.count(), dots, "{refreshes} refreshes");
         }
     }

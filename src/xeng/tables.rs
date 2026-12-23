@@ -1,16 +1,17 @@
 //! The two lists of the page: what the stash holds, and what is on sale.
 
-use super::boxes::{INSIDE, TITLE, UNKNOWN, amount, faded, line, stash_name, title};
+use super::boxes::{INSIDE, SUNK, TITLE, UNKNOWN, amount, faded, stash_name, title};
 use super::layout::ROW;
 use super::orbs::{BODY, Ink, Orbs};
 use super::rows::{Column, Row, Rows, Sort, rows};
 use super::text::{Unit, number};
 use super::value::Line;
 use super::*;
-use crate::appearance::{GOLD, LINE, MUTED, TEXT};
+use crate::appearance::{GOLD, MUTED, TEXT};
+use crate::soft::{self, line};
 use eframe::egui::{
-    Align, Color32, CursorIcon, Layout, Pos2, Rect, RichText, ScrollArea, Sense, StrokeKind, Ui,
-    UiBuilder, Vec2, load::SizedTexture, pos2, vec2,
+    Align, Color32, CursorIcon, Layout, Pos2, Rect, RichText, ScrollArea, Sense, Ui, UiBuilder,
+    Vec2, load::SizedTexture, pos2, vec2,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -22,9 +23,6 @@ const INDENT: f32 = 6.0;
 const ICON: f32 = 22.0;
 /// With more rows than this the items on sale scroll within their box.
 const MOST_ON_SALE: usize = 12;
-/// Behind the line a stash begins with.
-const SECTION: Color32 = Color32::from_rgb(26, 35, 46);
-
 /// A column of numbers.
 struct Numbers {
     title: &'static str,
@@ -84,7 +82,7 @@ pub fn color(rarity: Rarity) -> Color32 {
 
 /// The height the box with the items on sale needs for this many rows.
 pub fn sale_height(rows: usize) -> f32 {
-    let titled = 2.0 * INSIDE.y + TITLE;
+    let titled = 2.0 * (INSIDE.y + SUNK.y) + TITLE;
     if rows == 0 {
         titled + 30.0
     } else {
@@ -125,7 +123,8 @@ struct Strip<'a> {
     numbers: Vec<(String, Color32)>,
     /// The address of a picture. Its frame stays empty while there is none.
     icon: Option<&'a str>,
-    fill: Color32,
+    /// The line a stash begins with, which stands above its items.
+    raised: bool,
     gone: bool,
 }
 
@@ -149,14 +148,16 @@ impl<'a> Table<'a> {
             format!("{} Món", view.count)
         };
         self.headline(ui, "Danh sách", &remark);
-        if view.rows.is_empty() {
-            return self.nothing(ui, "Chưa có món nào");
-        }
-        self.table(ui, &view, &LISTED, true, &|line, rate| {
-            let near = if line.approximate { "≈ " } else { "" };
-            let price = |divine| format!("{near}{}", self.money(divine, rate));
-            let quantity = number(f64::from(line.quantity));
-            vec![price(line.value()), price(line.unit), quantity]
+        soft::well(ui, SUNK, |ui| {
+            if view.rows.is_empty() {
+                return self.nothing(ui, "Chưa có món nào");
+            }
+            self.table(ui, &view, &LISTED, true, &|line, rate| {
+                let near = if line.approximate { "≈ " } else { "" };
+                let price = |divine| format!("{near}{}", self.money(divine, rate));
+                let quantity = number(f64::from(line.quantity));
+                vec![price(line.value()), price(line.unit), quantity]
+            })
         })
     }
 
@@ -173,21 +174,23 @@ impl<'a> Table<'a> {
             remark = format!("Tổng {} · {} {what}", self.sum(view.total), view.count);
         }
         self.headline(ui, "Đang treo bán · Merchant's Tab", &remark);
-        if view.rows.is_empty() {
-            return self.nothing(ui, "Chưa treo món nào trong Merchant's Tab");
-        }
-        self.table(ui, &view, &ON_SALE, false, &|line, rate| {
-            let ask = line.ask.as_ref().map_or_else(String::new, |ask| {
-                let amount = number(ask.amount);
-                match Unit::of_code(&ask.currency) {
-                    Some(orb) => format!("{amount} {}", orb.sign()),
-                    None => {
-                        let name = self.names.get(&ask.currency).unwrap_or(&ask.currency);
-                        format!("{amount} {name}")
+        soft::well(ui, SUNK, |ui| {
+            if view.rows.is_empty() {
+                return self.nothing(ui, "Chưa treo món nào trong Merchant's Tab");
+            }
+            self.table(ui, &view, &ON_SALE, false, &|line, rate| {
+                let ask = line.ask.as_ref().map_or_else(String::new, |ask| {
+                    let amount = number(ask.amount);
+                    match Unit::of_code(&ask.currency) {
+                        Some(orb) => format!("{amount} {}", orb.sign()),
+                        None => {
+                            let name = self.names.get(&ask.currency).unwrap_or(&ask.currency);
+                            format!("{amount} {name}")
+                        }
                     }
-                }
-            });
-            vec![self.money(line.unit, rate), ask]
+                });
+                vec![self.money(line.unit, rate), ask]
+            })
         })
     }
 
@@ -244,7 +247,7 @@ impl<'a> Table<'a> {
                             name: (line.title(), color(line.rarity)),
                             numbers: numbers.map(|text| (text, TEXT)).collect(),
                             icon: with_icons.then_some(&line.icon_url),
-                            fill: Color32::TRANSPARENT,
+                            raised: false,
                             gone,
                         };
                         (strip, None)
@@ -262,7 +265,7 @@ impl<'a> Table<'a> {
                             name: (format!("{arrow} {}", stash_name(name)), GOLD),
                             numbers: vec![(total, TEXT), (format!("{count} Món"), MUTED)],
                             icon: None,
-                            fill: SECTION,
+                            raised: true,
                             gone,
                         };
                         // A search keeps every stash open, and a vanished one always is.
@@ -293,7 +296,10 @@ impl<'a> Table<'a> {
     }
 
     fn draw(&self, ui: &mut Ui, place: Rect, columns: &[Numbers], strip: Strip) {
-        ui.painter().rect_filled(place, 2.0, strip.fill);
+        if strip.raised {
+            ui.painter()
+                .add(soft::strip_shape(place.shrink2(vec2(0.0, 1.0))));
+        }
         let ink = |color| {
             let ink = Ink { color, ..BODY };
             if strip.gone { faded(ink) } else { ink }
@@ -313,9 +319,7 @@ impl<'a> Table<'a> {
 
     fn icon(&self, ui: &Ui, left: Pos2, url: &str, gone: bool) {
         let frame = Rect::from_min_size(left - vec2(0.0, ICON / 2.0), Vec2::splat(ICON));
-        let stroke = (1.0, LINE.gamma_multiply(0.5));
-        ui.painter()
-            .rect_stroke(frame, 2.0, stroke, StrokeKind::Inside);
+        ui.painter().add(soft::well_shape(frame, 6.0));
         if let Some(icon) = (self.icons)(url) {
             let size = icon.size * ((ICON - 2.0) / icon.size.max_elem());
             let place = Rect::from_center_size(frame.center(), size);

@@ -6,7 +6,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 pub const BACKGROUND: Color32 = Color32::from_rgb(11, 16, 23);
-pub const PANEL: Color32 = Color32::from_rgb(21, 29, 39);
 pub const LINE: Color32 = Color32::from_rgb(63, 73, 84);
 pub const GOLD: Color32 = Color32::from_rgb(231, 197, 143);
 pub const MUTED: Color32 = Color32::from_rgb(176, 188, 201);
@@ -15,6 +14,8 @@ pub const TEXT: Color32 = Color32::from_rgb(241, 238, 229);
 pub const GREEN: Color32 = Color32::from_rgb(74, 160, 92);
 /// Missed or not working: cancelled, missing, refused.
 pub const RED: Color32 = Color32::from_rgb(196, 72, 64);
+/// A light that is off.
+pub const OFF: Color32 = Color32::from_rgb(74, 82, 92);
 pub const COPYRIGHT: &str = "© 2026 Toan Chu · MIT License";
 /// Path of Exile 2 key art by Grinding Gear Games, bundled at the owner's request.
 const BACKGROUND_PNG: &[u8] = include_bytes!("../docs/media/background.png");
@@ -24,6 +25,8 @@ pub const BANNER_HEIGHT: f32 = 104.0;
 /// One bundled picture fills the window.
 pub struct Artwork {
     art: Option<TextureHandle>,
+    /// The same picture without any detail, for covers that stand in front of a page.
+    frost: Option<TextureHandle>,
 }
 
 impl Artwork {
@@ -31,37 +34,58 @@ impl Artwork {
         ctx.set_theme(egui::ThemePreference::Dark);
         let mut visuals = egui::Visuals::dark();
         visuals.override_text_color = Some(TEXT);
-        visuals.window_fill = BACKGROUND;
         visuals.panel_fill = BACKGROUND;
-        visuals.extreme_bg_color = Color32::from_rgb(12, 19, 28);
-        visuals.faint_bg_color = PANEL;
-        visuals.selection.bg_fill = Color32::from_rgb(69, 60, 52);
+        visuals.extreme_bg_color = Color32::from_black_alpha(150);
+        visuals.selection.bg_fill = GOLD.gamma_multiply(0.35);
         visuals.selection.stroke = Stroke::new(1.0, GOLD);
-        visuals.widgets.inactive.bg_fill = Color32::from_rgb(39, 34, 31);
-        visuals.widgets.inactive.weak_bg_fill = visuals.widgets.inactive.bg_fill;
-        visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(119, 91, 62));
-        visuals.widgets.hovered.bg_fill = Color32::from_rgb(63, 48, 36);
-        visuals.widgets.hovered.weak_bg_fill = visuals.widgets.hovered.bg_fill;
-        visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, GOLD);
-        visuals.widgets.active.bg_fill = Color32::from_rgb(73, 53, 37);
+        // Tooltips and lists that open in front of a page.
+        visuals.window_fill = Color32::from_rgba_unmultiplied(17, 15, 16, 244);
+        visuals.window_stroke = Stroke::new(1.0, Color32::from_white_alpha(38));
+        visuals.window_corner_radius = 14.into();
+        visuals.menu_corner_radius = 12.into();
+        visuals.popup_shadow = egui::Shadow {
+            offset: [3, 7],
+            blur: 20,
+            spread: 0,
+            color: Color32::from_black_alpha(150),
+        };
+        // What egui draws itself: boxes to tick and lists to choose from.
+        let widgets = &mut visuals.widgets;
+        for (look, fill, edge) in [
+            (&mut widgets.inactive, 150, Color32::from_white_alpha(44)),
+            (&mut widgets.hovered, 120, GOLD),
+            (&mut widgets.active, 190, GOLD),
+            (&mut widgets.open, 190, GOLD),
+        ] {
+            look.bg_fill = Color32::from_black_alpha(fill);
+            look.weak_bg_fill = look.bg_fill;
+            look.bg_stroke = Stroke::new(1.0, edge);
+            look.corner_radius = 16.into();
+        }
         ctx.set_visuals(visuals);
         ctx.style_mut_of(egui::Theme::Dark, |style| {
-            style.spacing.button_padding = egui::vec2(11.0, 6.0);
+            style.spacing.button_padding = egui::vec2(12.0, 5.0);
             style
                 .text_styles
                 .insert(egui::TextStyle::Body, egui::FontId::proportional(15.0));
             style
                 .text_styles
                 .insert(egui::TextStyle::Button, egui::FontId::proportional(14.0));
+            style
+                .text_styles
+                .insert(egui::TextStyle::Small, egui::FontId::proportional(12.0));
         });
         configure_fonts(ctx);
     }
 
     pub fn load(ctx: &egui::Context) -> Self {
-        let art = image::load_from_memory(BACKGROUND_PNG)
-            .ok()
-            .and_then(|decoded| texture_from_image(ctx, "background", decoded));
-        Self { art }
+        let decoded = image::load_from_memory(BACKGROUND_PNG).ok();
+        let frost = decoded
+            .as_ref()
+            .map(|picture| picture.thumbnail_exact(240, 135).blur(2.0))
+            .and_then(|picture| texture_from_image(ctx, "background frost", picture));
+        let art = decoded.and_then(|picture| texture_from_image(ctx, "background", picture));
+        Self { art, frost }
     }
 
     /// Paints the picture behind the whole page and darkens the part below the banner.
@@ -69,13 +93,25 @@ impl Artwork {
         let area = ui.max_rect();
         let painter = ui.painter_at(area);
         painter.rect_filled(area, 0.0, BACKGROUND);
-        paint_image(&painter, area, self.art.as_ref(), 255, 0.3);
+        if let Some(art) = &self.art {
+            let shown = part_shown(area.size(), art.resolution_vec2(), 0.3);
+            painter.image(art.id(), area, shown, Color32::WHITE);
+            if let Some(frost) = &self.frost {
+                let frost = crate::soft::Frost {
+                    picture: frost.id(),
+                    window: area,
+                    shown,
+                };
+                frost.remember(ui.ctx());
+            }
+        }
         let lower = Rect::from_min_max(pos2(area.left(), area.top() + BANNER_HEIGHT), area.max);
         painter.rect_filled(lower, 0.0, Color32::from_black_alpha(125));
     }
 
-    /// Paints the title with one line below it, and returns the area it took.
-    pub fn banner(&self, ui: &mut egui::Ui, tagline: &str) -> Rect {
+    /// Paints the title with one line below it, and returns the area it took. The lines are those
+    /// of both pages, each with how far it is there.
+    pub fn banner(&self, ui: &mut egui::Ui, taglines: [(&str, f32); 2]) -> Rect {
         let (rect, _) = ui.allocate_exact_size(
             egui::vec2(ui.available_width(), BANNER_HEIGHT),
             egui::Sense::hover(),
@@ -108,55 +144,41 @@ impl Artwork {
             heading(38.0),
             GOLD,
         );
-        paint.text(
-            rect.left_top() + egui::vec2(26.0, 66.0),
-            egui::Align2::LEFT_TOP,
-            tagline,
-            egui::FontId::proportional(15.0),
-            TEXT,
-        );
+        for (tagline, there) in taglines.into_iter().filter(|(_, there)| *there > 0.0) {
+            paint.text(
+                rect.left_top() + egui::vec2(26.0, 66.0),
+                egui::Align2::LEFT_TOP,
+                tagline,
+                egui::FontId::proportional(15.0),
+                TEXT.gamma_multiply(there),
+            );
+        }
         let credit = paint.layout_no_wrap(COPYRIGHT.into(), egui::FontId::proportional(13.0), GOLD);
         let plate = Rect::from_min_size(
             rect.right_bottom() - credit.size() - egui::vec2(24.0, 14.0),
             credit.size() + egui::vec2(16.0, 8.0),
         );
-        paint.rect_filled(plate, 3.0, Color32::from_black_alpha(170));
+        paint.rect_filled(plate, 12.0, Color32::from_black_alpha(140));
         paint.galley(plate.min + egui::vec2(8.0, 4.0), credit, GOLD);
         rect
     }
 }
 
-pub fn primary(label: &str) -> egui::Button<'_> {
-    egui::Button::new(
-        egui::RichText::new(label)
-            .strong()
-            .color(Color32::from_rgb(32, 21, 13)),
-    )
-    .fill(GOLD)
-    .stroke(Stroke::new(1.0, Color32::from_rgb(255, 227, 173)))
-    .corner_radius(3.0)
-    .min_size(egui::vec2(126.0, 36.0))
-}
-
 /// Green when every step was sent, red when the rest was cancelled, gold while running.
-pub fn progress_bar(run: &crate::combo::Progress) -> egui::ProgressBar {
+pub fn progress_bar(ui: &mut egui::Ui, run: &crate::combo::Progress, width: f32) -> egui::Response {
     let total = run.steps.len().max(1);
-    let fill = if run.canceled && !run.finished() {
+    let color = if run.canceled && !run.finished() {
         RED
     } else if run.finished() {
         GREEN
     } else {
         GOLD.gamma_multiply(0.7)
     };
-    egui::ProgressBar::new(run.sent as f32 / total as f32)
-        .desired_width(110.0)
-        .fill(fill)
-        .text(
-            egui::RichText::new(format!("{} / {total}", run.sent))
-                .color(Color32::WHITE)
-                .strong(),
-        )
+    let text = format!("{} / {total}", run.sent);
+    let way = run.sent as f32 / total as f32;
+    crate::soft::track(ui, egui::vec2(width, 18.0), way, color, text)
 }
+
 pub fn status_color(status: crate::combo::Status) -> Color32 {
     if matches!(
         status,
@@ -176,18 +198,6 @@ pub fn heading(size: f32) -> egui::FontId {
 /// face would fill them in within one word.
 pub fn heading_vi(size: f32) -> egui::FontId {
     egui::FontId::new(size, FontFamily::Name("headings_vi".into()))
-}
-
-pub fn panel() -> egui::Frame {
-    egui::Frame::new()
-        .fill(PANEL)
-        .stroke(Stroke::new(1.0, LINE))
-        .corner_radius(6.0)
-        .inner_margin(14)
-}
-
-pub fn settings_panel() -> egui::Frame {
-    panel().fill(Color32::from_rgba_unmultiplied(11, 16, 23, 152))
 }
 
 fn configure_fonts(ctx: &egui::Context) {
@@ -282,21 +292,13 @@ fn texture_from_image(
     Some(ctx.load_texture(name, pixels, egui::TextureOptions::LINEAR))
 }
 
-fn paint_image(
-    painter: &egui::Painter,
-    rect: Rect,
-    image: Option<&TextureHandle>,
-    alpha: u8,
-    anchor: f32,
-) {
-    let Some(image) = image else { return };
-    let source = image.resolution_vec2();
-    let ratio = (rect.width() / source.x).max(rect.height() / source.y);
-    let width = (rect.width() / (source.x * ratio)).min(1.0);
-    let height = (rect.height() / (source.y * ratio)).min(1.0);
-    let origin = pos2((1.0 - width) * 0.5, (1.0 - height) * anchor);
-    let uv = Rect::from_min_size(origin, egui::vec2(width, height));
-    painter.image(image.id(), rect, uv, Color32::from_white_alpha(alpha));
+/// The part of a picture that fills a window without being stretched. `anchor` is where it stays
+/// when some of its height has to go.
+fn part_shown(window: egui::Vec2, picture: egui::Vec2, anchor: f32) -> Rect {
+    let ratio = (window / picture).max_elem();
+    let size = (window / (picture * ratio)).min(egui::Vec2::splat(1.0));
+    let origin = pos2((1.0 - size.x) * 0.5, (1.0 - size.y) * anchor);
+    Rect::from_min_size(origin, size)
 }
 
 #[cfg(test)]
