@@ -57,7 +57,7 @@ Bấm **XèngPOE** ở góc phải trên để xem các kho Path of Exile 2 mà 
 
 1. Trong game, bấm chuột phải vào tên kho rồi chọn **Public**. Kho cơ bản không có lựa chọn này, cần Premium Stash Tab hoặc kho chuyên dụng như Currency Stash Tab. [Hướng dẫn kèm hình](https://maxroll.gg/poe2/resources/stash-tab-guide)
 2. Trong app, nhập tên tài khoản đủ cả phần số, ví dụ `TenTaiKhoan#1234`, chọn mùa giải, đọc phần cảnh báo rồi bấm **Lưu và tải kho**. Không cần đăng nhập và app không bao giờ hỏi mật khẩu.
-3. Mỗi lần mở XèngPOE, số liệu tự tải lại, trừ khi bạn vừa rời trang hoặc vừa tải xong chưa quá 5 phút. Nút **Tải lại** luôn dùng được. Lần đầu sau khi mở app mất khoảng 5 đến 20 giây. Các lần sau app chỉ đọc món vừa đổi, thường xong trong vài giây. Kho có hơn 170 món phải hiển thị thì lần đầu lâu hơn nhiều, ví dụ 250 món mất hơn 10 phút, 400 món khoảng 20 phút, vì trang giao dịch chặn mạng của bạn khi bị gọi quá nhiều. Mỗi chồng currency tính là một món.
+3. Mỗi lần mở XèngPOE, số liệu tự tải lại, trừ khi bạn vừa rời trang hoặc vừa tải xong chưa quá 5 phút. Nút mũi tên vòng ở góc phải luôn dùng được. Lần đầu sau khi mở app mất khoảng 5 đến 20 giây. Các lần sau app chỉ đọc món vừa đổi, thường xong trong vài giây. Kho có hơn 170 món phải hiển thị thì lần đầu lâu hơn nhiều, ví dụ 250 món mất hơn 10 phút, 400 món khoảng 20 phút, vì trang giao dịch chặn mạng của bạn khi bị gọi quá nhiều. Mỗi chồng currency tính là một món.
 
 **Cần biết trước khi dùng**
 
@@ -79,9 +79,9 @@ Bấm **XèngPOE** ở góc phải trên để xem các kho Path of Exile 2 mà 
 | Combo thử không gõ vào Notepad hoặc Word | Dùng cửa sổ mở bằng **Test with TXT** trong PoE Combo. |
 | XèngPOE báo **Không thấy món nào** | Tên tài khoản đủ cả phần số, đúng mùa giải, kho đã để **Public** và có đồ. Đồ vừa bỏ vào kho cần vài phút mới lên trang giao dịch. |
 | XèngPOE báo **Trang giao dịch tạm chặn** | Trang chặn mọi lượt gọi từ mạng của bạn, thường là 10 phút, vì có quá nhiều lượt gọi từ app, trình duyệt hoặc tool khác. Cứ để đó, app tự đọc tiếp khi hết giờ. |
-| XèngPOE đếm ngược vài phút, ví dụ **đọc tiếp sau 4:10** | App đang nghỉ để trang giao dịch không chặn mạng của bạn. Thường gặp khi kho có nhiều món hoặc khi vừa mở lại app nhiều lần. Cứ để đó, app tự đọc tiếp chỗ dở. |
-| XèngPOE báo **Trang giao dịch đang giới hạn** | Trang đếm chung lượt của app, trình duyệt và các tool giao dịch khác trên cùng mạng. Đợi tới giờ ghi trong thông báo rồi bấm **Tải lại**. |
-| Một món hiện **—** ở cột giá | poe.ninja chưa có giá cho món đó, hoặc đó là unique chưa giám định. Món này không được tính vào tổng. |
+| XèngPOE đếm ngược vài phút, ví dụ **Đọc tiếp sau 4:10** | App đang nghỉ để trang giao dịch không chặn mạng của bạn. Thường gặp khi kho có nhiều món hoặc khi vừa mở lại app nhiều lần. Cứ để đó, app tự đọc tiếp chỗ dở. |
+| XèngPOE báo **Trang giao dịch đang giới hạn** | Trang đếm chung lượt của app, trình duyệt và các tool giao dịch khác trên cùng mạng. Đợi tới giờ ghi trong thông báo rồi bấm nút tải lại. |
+| Một món hiện **N/A** ở cột giá | poe.ninja chưa có giá cho món đó, hoặc đó là unique chưa giám định. Món này được tính bằng 0. |
 | Vừa đổi cửa sổ trong lúc chờ | Combo bị hủy. Windows chuyển tiêu điểm và gửi phím bằng các thao tác riêng. App kiểm lại cửa sổ trước khi gửi và khi Windows chuyển tiếp phím. |
 
 [Phím mặc định của Awakened PoE Trade](https://snosme.github.io/awakened-poe-trade/quick-start) · [Cách Windows gửi phím](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput)

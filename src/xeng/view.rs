@@ -1351,6 +1351,20 @@ mod tests {
     }
 
     #[test]
+    fn a_sorted_column_has_room_for_its_title_its_unit_and_its_arrow() {
+        let mut bench = with_orbs("orbs-sorted");
+        bench.size = vec2(920.0, 600.0);
+        for title in ["Đơn giá", "Tổng giá"] {
+            bench.click(title);
+            let all = bench.show();
+            let arrow = find(&all, "▼").rect;
+            let place = after(&all, title, DIVINE).rect;
+            assert!(!find(&all, title).elided, "{title}");
+            assert!((0.0..12.0).contains(&(arrow.left() - place.right())));
+        }
+    }
+
+    #[test]
     fn a_click_on_the_other_orb_changes_the_unit() {
         let mut bench = with_orbs("orb-buttons");
         let all = bench.show();

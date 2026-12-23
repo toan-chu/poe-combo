@@ -66,14 +66,27 @@ Người dùng chạy bản release trên Windows. Lúc 00:19, app tải đượ
 
 **Đã kiểm**
 
-- Chạy mã đọc kho của bản sửa với kho thật, từ dòng lệnh trên mạng của người dùng, gửi HTTP bằng curl: 232 món, 16 lượt gọi, 18 giây, không thiếu, không bị chặn. Tải lại ngay sau đó: 2 lượt gọi, nửa giây, kết quả giống hệt.
+- Chạy mã đọc kho của bản sửa với kho thật, từ dòng lệnh trên mạng của người dùng, gửi HTTP bằng curl: 232 món, 16 lượt gọi, 18 giây, không thiếu, không bị chặn. Tải lại ngay sau đó: 2 lượt gọi, khoảng 1,2 giây, kết quả giống hệt.
 - `cargo test --locked` đạt 157/157, gồm 24 phép thử cũ của Combo. Định dạng và lint đạt. Vẫn chạy qua Wine.
 - 400 kho ngẫu nhiên, trang giả có đủ các mức ẩn đã thấy: không lần nào bị chặn. 393 kho đủ món và đúng số lượng. 7 kho báo "Thiếu N món", đều vì có hơn 160 gem cùng loại, là thứ không có số lượng hay item level để chia trang.
 - 150 lượt thay đổi kho ngẫu nhiên: lần nào chỉ đọc món đã đổi cũng ra kết quả giống đọc lại từ đầu.
 - Chạy app qua Wine với trang giả có thành phần như kho thật, theo giờ thật: lần đầu xong trong 20 giây, bấm Tải lại hai lần, mỗi lần khoảng 1 giây.
+- Người dùng tự dựng bản release rồi chạy trên Windows lúc 11:26: 16 lượt gọi trong 13,6 giây, không thiếu món, không bị chặn, tải đủ 39 icon.
 
 **Chưa kiểm**
 
-- File EXE của bản sửa chưa chạy trên Windows.
 - Các mức ẩn chỉ đoán được từ ba lần bị chặn và những lần không bị. Lần thứ ba, lúc 09:53, là do chạy thử quá nhiều.
 - Kho có hơn 100 món cùng nhóm phải hiển thị mới chỉ chạy với trang giả.
+
+## XèngPOE, giao diện mới, 23/12/2026
+
+Bảy thay đổi người dùng yêu cầu sau khi chạy bản trên, làm trên nhánh `xengpoe-giao-dien`. Danh sách và các điểm tự chọn nằm ở mục 14 của [spec](specs/2026-12-22-xengpoe.md). Phần Combo không đổi.
+
+**Đã kiểm**
+
+- `cargo test --locked` đạt 164/164, gồm 24 phép thử cũ của Combo. Định dạng và lint đạt. Vẫn chạy qua Wine.
+- Đã xem bằng mắt qua Wine ở 920 × 600, 1040 × 700 và 1500 × 950, với icon thật lấy từ file dữ liệu của người dùng: lúc rảnh, lúc đang tải, đang tìm, đổi đơn vị, cuộn tới ô Đang treo bán, món `N/A`, và khi chưa có icon.
+
+**Chưa kiểm**
+
+- File EXE có giao diện mới chưa chạy trên Windows. Phông khi xem thử rộng hơn Segoe UI, nên chữ trên máy thật sẽ hẹp hơn một chút.
