@@ -90,3 +90,22 @@ Bảy thay đổi người dùng yêu cầu sau khi chạy bản trên, làm tr�
 **Chưa kiểm**
 
 - File EXE có giao diện mới chưa chạy trên Windows. Phông khi xem thử rộng hơn Segoe UI, nên chữ trên máy thật sẽ hẹp hơn một chút.
+
+## Soft UI cho cả app, 23/12/2026
+
+Người dùng yêu cầu thiết kế lại toàn bộ giao diện theo hai hình mẫu. Làm trên nhánh `soft-ui`, tách từ `xengpoe-giao-dien`. Kiểu dáng nằm ở [thiết kế](design.md), danh sách yêu cầu và các điểm tự chọn nằm ở mục 15 của [spec XèngPOE](specs/2026-12-22-xengpoe.md).
+
+**Không đổi:** `src/combo.rs`, `src/windows_input.rs`, `src/settings.rs`, `src/tray.rs`, `src/icon.rs`, phần đọc kho, giá và SQLite. `src/txt.rs` chỉ đổi phần vẽ. Ảnh nền, vị trí các ô và mọi thao tác giữ nguyên, trừ chữ "Game" phía trên hai nút chọn game đã bỏ để cửa sổ nhỏ nhất đủ chỗ.
+
+**Đã kiểm**
+
+- `cargo test --locked` đạt 178/178, gồm mọi phép thử cũ của Combo. Định dạng và lint đạt. Vẫn chạy qua Wine.
+- Đã xem bằng mắt qua Wine ở 920 × 600, 1040 × 700 và 1500 × 950: hai trang, thiết lập, hộp ghi phím, cửa sổ TXT, lúc đang tải, dòng lỗi, món treo bán, và morph theo cả hai chiều.
+- Chạy combo trong TXT qua Wine cho kết quả giống hệt bản trước: Mouse 4 chạy Combo 1, đủ 2/2 bước.
+- Một khung hình mất khoảng 4 đến 5 ms ở bản release trên máy thử. Đứng yên thì app không vẽ lại.
+
+**Chưa kiểm**
+
+- File EXE có giao diện này chưa chạy trên Windows.
+- Phông khi xem thử rộng hơn Segoe UI, nên chữ trên máy thật sẽ hẹp hơn một chút.
+

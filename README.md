@@ -100,6 +100,6 @@ cargo build --locked --release
 
 Bản dựng nằm ở `target/release/poe-combo.exe`. Dùng `cargo run --locked` để chạy bản phát triển. SQLite được dựng từ mã C nên cần trình biên dịch C. Bộ công cụ C++ ở trên đã có sẵn; nếu dùng Rust bản GNU thì `gcc` hoặc `clang` phải nằm trong `PATH`.
 
-Trang chính nằm ở `src/app.rs`, bộ chạy ở `src/combo.rs`, lớp cửa sổ Windows ở `src/windows_input.rs`, icon khay ở `src/tray.rs` và XèngPOE ở `src/xeng/`. Có thể thêm tiện ích bằng mô-đun riêng rồi nối vào trang chính. [Thiết kế](docs/design.md) · [Spec XèngPOE](docs/specs/2026-12-22-xengpoe.md) · [Giấy phép mã nguồn MIT](LICENSE)
+Trang chính nằm ở `src/app.rs`, khung và nút ở `src/soft.rs`, bộ chạy ở `src/combo.rs`, lớp cửa sổ Windows ở `src/windows_input.rs`, icon khay ở `src/tray.rs` và XèngPOE ở `src/xeng/`. Có thể thêm tiện ích bằng mô-đun riêng rồi nối vào trang chính. [Thiết kế](docs/design.md) · [Spec XèngPOE](docs/specs/2026-12-22-xengpoe.md) · [Giấy phép mã nguồn MIT](LICENSE)
 
 Banner điện đá và phù văn là minh họa nguyên bản cho dự án. Tên game, icon và các hình chính thức thuộc Grinding Gear Games.
