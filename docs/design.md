@@ -30,9 +30,9 @@ Module thứ hai là **XèngPOE**, theo dõi giá trị các kho Path of Exile 2
 
 ## Kiến trúc và dữ liệu
 
-- **Rust ổn định, giao diện eframe/egui, Windows 11 x64.** Toàn bộ ứng dụng dùng Rust theo yêu cầu. Bản phát hành là một tệp `.exe` chạy với quyền người dùng thường.
+- **Rust ổn định, giao diện eframe/egui, Windows 11 x64.** Toàn bộ ứng dụng dùng Rust theo yêu cầu. Bản phát hành là một tệp `.exe` chạy với quyền người dùng thường. Bản dựng bằng MSVC gộp sẵn thư viện chạy của Visual C++ (`.cargo/config.toml`), nên máy người dùng không phải cài thêm gì.
 - **Chỗ mở rộng.** App sở hữu giao diện và tùy chọn chung. Combo có mô-đun cấu hình và bộ chạy riêng. Lớp Windows chịu trách nhiệm quan sát cửa sổ và nhập liệu. Tiện ích mới có thể thêm thành mô-đun và trang riêng, rồi dùng lại các phần Windows cần thiết.
-- **Cấu hình cục bộ.** Mỗi combo gồm tên, game, nút kích hoạt, lựa chọn giữ thao tác gốc và các bước có thứ tự. Nút được lưu theo loại và mã đầu vào Windows. Thời gian chờ lưu bằng mili giây và hiện bằng giây trong giao diện. Không lưu nội dung người dùng gõ hoặc lịch sử phím.
+- **Cấu hình cục bộ.** Mỗi combo gồm tên, game, nút kích hoạt, lựa chọn giữ thao tác gốc và các bước có thứ tự. Nút được lưu theo loại và mã đầu vào Windows. Thời gian chờ lưu bằng mili giây và hiện bằng giây trong giao diện. Không lưu nội dung người dùng gõ hoặc lịch sử phím, trừ sáu dòng nhật ký gần nhất khi cửa sổ thử TXT đang mở (`input-log.txt`).
 - **Thành phần Windows** nhận các sự kiện nút/phím quan tâm và thay đổi cửa sổ đang hoạt động. Danh sách cửa sổ game dựa trên tiến trình và vị trí cài cụ thể đã được người dùng chọn từ các ứng viên PoE. Tên cửa sổ chỉ dùng để hiển thị. Cấu hình TXT gắn với đúng cửa sổ thử do app tạo.
 - **Bộ chạy chuỗi** nhận bản sao cấu hình đã kiểm tra, cửa sổ hiện tại và tín hiệu hủy. Bộ chạy chờ theo thứ tự rồi yêu cầu thành phần Windows kiểm lại và gửi từng bước. Sự kiện do app tạo không được dùng làm đầu vào để kích hoạt thêm chuỗi. Đổi cửa sổ hoặc dừng sẽ hủy lượt đang chạy và chỉ lượt đó.
 - **Giao diện** có danh sách cấu hình, bảng các bước, phím bật/tạm dừng, nút thử TXT, trạng thái sẵn sàng và thông báo lý do tạm dừng. Các trường đủ lớn để dùng bằng chuột, có thứ tự Tab rõ và nhãn đọc được bằng trình đọc màn hình.
