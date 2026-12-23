@@ -1,15 +1,17 @@
 //! The frame of a box, and the boxes with the total, its history and the exchange rate.
 
+use super::orbs::{BODY, Ink, Orbs, SMALL};
 use super::rows::vanished;
 use super::store::Point;
 use super::text::{Unit, change, day_and_hour, difference, local_time, midnight, number};
 use super::value::{Line, Snapshot, total};
-use crate::appearance::{self, GOLD, GREEN, LINE, MUTED, RED, TEXT};
+use crate::appearance::{self, GOLD, GREEN, LINE, MUTED, RED};
 use eframe::egui::{
-    Align, Button, Color32, FontId, Label, Layout, Rangef, Rect, RichText, Sense, StrokeKind, Ui,
-    UiBuilder, Vec2, vec2,
+    Align, Button, Color32, FontId, Image, Layout, PopupAnchor, Rangef, Rect, RichText, Sense,
+    StrokeKind, Tooltip, Ui, UiBuilder, Vec2, vec2,
 };
 use egui_plot::{AxisHints, GridMark, HoverPosition, Plot, PlotPoints, Points};
+use std::cell::Cell;
 
 /// A stash that is no longer there.
 pub const FADED: Color32 = Color32::from_rgb(118, 128, 139);
@@ -68,14 +70,8 @@ pub fn stash_name(name: &str) -> &str {
     }
 }
 
-fn text_line(ui: &mut Ui, height: f32, text: RichText) {
-    line(ui, height, |ui| {
-        ui.add(Label::new(text).truncate());
-    });
-}
-
-fn small(text: impl Into<String>) -> RichText {
-    RichText::new(text).size(12.0).color(MUTED)
+fn text_line(ui: &mut Ui, orbs: Orbs, height: f32, text: &str, ink: Ink) {
+    line(ui, height, |ui| orbs.write(ui, text, ink));
 }
 
 /// The height of the box with the total when it carries this many notes.
@@ -105,19 +101,25 @@ pub fn notes(now: &Snapshot, before: Option<&Snapshot>, unit: Unit) -> Vec<(Stri
     notes
 }
 
-/// An amount with its unit, such as `412.6 Divine Orb`.
+/// An amount with the sign of its orb.
 pub fn amount(divine: f64, chaos_per_divine: f64, unit: Unit) -> String {
     let value = number(unit.convert(divine, chaos_per_divine));
-    format!("{value} {}", unit.label())
+    format!("{value} {}", unit.sign())
 }
 
-pub fn total_box(ui: &mut Ui, now: Option<&Snapshot>, before: Option<&Snapshot>, unit: Unit) {
+pub fn total_box(
+    ui: &mut Ui,
+    now: Option<&Snapshot>,
+    before: Option<&Snapshot>,
+    unit: Unit,
+    orbs: Orbs,
+) {
     line(ui, TITLE, |ui| title(ui, "Tổng giá trị"));
     let priced = now.filter(|now| now.chaos_per_divine > 0.0);
     let worth = |of: &Snapshot| amount(total(&of.list), of.chaos_per_divine, unit);
     line(ui, AMOUNT, |ui| {
         let text = priced.map_or_else(|| UNKNOWN.to_owned(), worth);
-        as_large_as_fits(ui, text, 27.0);
+        as_large_as_fits(ui, orbs, &text, 27.0);
     });
     match (priced, before) {
         (Some(now), Some(before)) => {
@@ -128,46 +130,42 @@ pub fn total_box(ui: &mut Ui, now: Option<&Snapshot>, before: Option<&Snapshot>,
                 less if less < 0.0 => RED,
                 _ => MUTED,
             };
-            let text = RichText::new(change(now, then)).size(15.0).color(color);
-            text_line(ui, CHANGE, text);
+            text_line(ui, orbs, CHANGE, &change(now, then), Ink { color, ..BODY });
             let time = local_time(before.finished_at);
-            text_line(
-                ui,
-                NOTE,
-                small(format!("Lần trước {}, {time}", worth(before))),
-            );
+            let text = format!("Lần trước {}, {time}", worth(before));
+            text_line(ui, orbs, NOTE, &text, SMALL);
         }
-        (Some(_), None) => text_line(ui, NOTE, small("Chưa có lần trước để so sánh")),
+        (Some(_), None) => text_line(ui, orbs, NOTE, "Chưa có lần trước để so sánh", SMALL),
         (None, _) => {}
     }
     for (text, gone) in now.map_or_else(Vec::new, |now| notes(now, before, unit)) {
-        let text = small(text);
-        let text = if gone {
-            text.color(FADED).strikethrough()
-        } else {
-            text
-        };
-        text_line(ui, NOTE, text);
+        let ink = if gone { faded(SMALL) } else { SMALL };
+        text_line(ui, orbs, NOTE, &text, ink);
+    }
+}
+
+/// For what is no longer there.
+pub fn faded(ink: Ink) -> Ink {
+    Ink {
+        color: FADED,
+        struck: true,
+        ..ink
     }
 }
 
 /// A sum is worth nothing with its last digits cut off, so a long one is written smaller.
-fn as_large_as_fits(ui: &mut Ui, text: String, size: f32) {
-    let font = FontId::proportional(size);
-    let width = ui
-        .painter()
-        .layout_no_wrap(text.clone(), font, TEXT)
-        .size()
-        .x;
+fn as_large_as_fits(ui: &mut Ui, orbs: Orbs, text: &str, size: f32) {
+    let width = orbs.width(ui, text, Ink { size, ..BODY });
     let size = (size * ui.available_width() / width).floor().min(size);
-    ui.add(Label::new(RichText::new(text).size(size).color(TEXT)).extend());
+    orbs.write(ui, text, Ink { size, ..BODY });
 }
 
 /// The total after every refresh, each at its own exchange rate.
-pub fn chart_box(ui: &mut Ui, history: &[Point], unit: Unit) {
+pub fn chart_box(ui: &mut Ui, history: &[Point], unit: Unit, orbs: Orbs) {
     line(ui, TITLE, |ui| title(ui, "Biểu đồ"));
     let [first, .., last] = history else {
-        text_line(ui, NOTE, small("Cần ít nhất 2 lần tải để vẽ biểu đồ"));
+        let text = "Cần ít nhất 2 lần tải để vẽ biểu đồ";
+        text_line(ui, orbs, NOTE, text, SMALL);
         return;
     };
     let (first, last) = (first.finished_at, last.finished_at);
@@ -198,8 +196,9 @@ pub fn chart_box(ui: &mut Ui, history: &[Point], unit: Unit) {
     let amounts = AxisHints::new_y()
         .label_spacing(Rangef::new(15.0, 22.0))
         .formatter(|mark, _| number(mark.value));
+    let under_pointer = Cell::new(None);
     // Without dragging and zooming the wheel keeps scrolling the page.
-    Plot::new("history")
+    let plot = Plot::new("history")
         .height(ui.available_height())
         .sense(Sense::hover())
         .allow_drag(false)
@@ -214,21 +213,29 @@ pub fn chart_box(ui: &mut Ui, history: &[Point], unit: Unit) {
         .custom_y_axes(vec![axis(amounts)])
         .x_grid_spacer(move |_| time_marks(first, last, one_day))
         .y_grid_spacer(move |input| amount_marks(lowest, highest, input.bounds))
-        .label_formatter(move |hover| match hover {
-            HoverPosition::NearDataPoint { position, .. } => Some(format!(
-                "{}\n{} {}",
-                local_time(position.x as i64),
-                number(position.y),
-                unit.label()
-            )),
-            HoverPosition::Elsewhere { .. } => None,
+        .label_formatter(|hover| {
+            // The plot can only write text, so the label with the orb is drawn below.
+            if let HoverPosition::NearDataPoint { position, .. } = hover {
+                under_pointer.set(Some(*position));
+            }
+            None
         })
         .show(ui, |plot| {
             plot.line(egui_plot::Line::new("", PlotPoints::from(points.clone())).color(GOLD));
             if points.len() <= MOST_DOTS {
                 plot.points(Points::new("", points).radius(3.0).color(GOLD));
             }
+        })
+        .response;
+    if let Some(point) = under_pointer.get() {
+        let (ctx, layer, id) = (plot.ctx.clone(), plot.layer_id, plot.id);
+        let label = Tooltip::always_open(ctx, layer, id, PopupAnchor::Pointer);
+        label.gap(12.0).show(|ui| {
+            ui.label(local_time(point.x as i64));
+            let worth = format!("{} {}", number(point.y), unit.sign());
+            ui.horizontal(|ui| orbs.write(ui, &worth, BODY));
         });
+    }
 }
 
 const MINUTE: f64 = 60_000.0;
@@ -293,15 +300,24 @@ fn marks_between((from, to): (f64, f64), step_size: f64, start: f64) -> Vec<Grid
 }
 
 /// Shows the exchange rate and returns the unit the player wants everything in.
-pub fn rate_box(ui: &mut Ui, chaos_per_divine: f64, unit: Unit) -> Unit {
+pub fn rate_box(ui: &mut Ui, chaos_per_divine: f64, unit: Unit, orbs: Orbs) -> Unit {
     let mut wanted = unit;
     line(ui, TITLE, |ui| {
         title(ui, "Tỷ giá");
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().button_padding.y = 3.0;
             for choice in [Unit::Chaos, Unit::Divine] {
-                let button = Button::selectable(choice == unit, choice.label());
-                if ui.add(button.min_size(vec2(0.0, 26.0))).clicked() {
+                let (chosen, name) = (choice == unit, choice.label());
+                let button = match orbs.picture(choice) {
+                    Some(picture) => {
+                        let size = Vec2::splat(20.0);
+                        let picture = Image::from_texture(picture).fit_to_exact_size(size);
+                        Button::selectable(chosen, picture.alt_text(name))
+                    }
+                    None => Button::selectable(chosen, name),
+                };
+                let button = ui.add(button.min_size(vec2(44.0, 26.0)));
+                if button.on_hover_text(name).clicked() {
                     wanted = choice;
                 }
             }
@@ -314,10 +330,11 @@ pub fn rate_box(ui: &mut Ui, chaos_per_divine: f64, unit: Unit) -> Unit {
             UNKNOWN.into()
         }
     };
-    let text = format!("1 Divine Orb = {} Chaos Orb", known(chaos_per_divine));
-    text_line(ui, 22.0, RichText::new(text).color(TEXT));
-    let text = format!("1 Chaos Orb = {} Divine Orb", known(1.0 / chaos_per_divine));
-    text_line(ui, 18.0, small(text));
+    let (divine, chaos) = (Unit::Divine.sign(), Unit::Chaos.sign());
+    let text = format!("1 {divine} = {} {chaos}", known(chaos_per_divine));
+    text_line(ui, orbs, 22.0, &text, BODY);
+    let text = format!("1 {chaos} = {} {divine}", known(1.0 / chaos_per_divine));
+    text_line(ui, orbs, 18.0, &text, SMALL);
     wanted
 }
 

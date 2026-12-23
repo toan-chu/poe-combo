@@ -4,6 +4,7 @@ use super::boxes::{self, INSIDE, boxed};
 use super::http::WebHttp;
 use super::icons::decode;
 use super::layout::{BAR, GAP, bento};
+use super::orbs::Orbs;
 use super::rows::Sort;
 use super::setup::{Choice, Setup};
 use super::store::{ListBox, Point, Store};
@@ -130,6 +131,8 @@ struct Desk {
     history: Vec<Point>,
     /// The names behind the codes of asking prices.
     names: HashMap<String, String>,
+    /// Where the pictures of Divine Orb and Chaos Orb come from, None before the first prices.
+    orbs: [Option<String>; 2],
     /// None for a picture that has not been fetched yet.
     icons: RefCell<HashMap<String, Option<TextureHandle>>>,
     unit: Unit,
@@ -153,10 +156,8 @@ impl Desk {
             Some(id) => store.profile_by_id(id)?,
             None => None,
         };
-        let unit = match store.setting(UNIT)?.as_deref() {
-            Some("chaos") => Unit::Chaos,
-            _ => Unit::Divine,
-        };
+        let unit = store.setting(UNIT)?;
+        let unit = unit.and_then(|code| Unit::of_code(&code));
         let mut desk = Self {
             store,
             worker,
@@ -165,8 +166,9 @@ impl Desk {
             before: None,
             history: Vec::new(),
             names: HashMap::new(),
+            orbs: [None, None],
             icons: RefCell::default(),
-            unit,
+            unit: unit.unwrap_or_default(),
             search: String::new(),
             listed: Arranged::default(),
             on_sale: Arranged::default(),
@@ -197,8 +199,11 @@ impl Desk {
             let listed = self.store.collapsed(*id, ListBox::List)?;
             let on_sale = self.store.collapsed(*id, ListBox::Sale)?;
             let names = self.store.currency_names(league)?;
+            let orb = |unit| self.store.orb_icon(league, unit);
+            let orbs = [orb(Unit::Divine)?, orb(Unit::Chaos)?];
             self.history = self.store.history(*id)?;
-            (self.now, self.before, self.names) = (now, before, names);
+            (self.now, self.before) = (now, before);
+            (self.names, self.orbs) = (names, orbs);
             (self.listed.folded, self.on_sale.folded) = (listed, on_sale);
         }
         Ok(())
@@ -335,6 +340,8 @@ impl Desk {
             let (now, before) = (self.now.as_ref(), self.before.as_ref());
             let rate = now.map_or(0.0, |now| now.chaos_per_divine);
             let icons = |url: &str| self.icon(&ctx, url);
+            let [divine, chaos] = [0, 1].map(|orb: usize| icons(self.orbs[orb].as_ref()?));
+            let orbs = Orbs { divine, chaos };
             let list = Table {
                 now: now.map_or(&[], |now| &now.list),
                 before: before.map_or(&[], |before| &before.list),
@@ -346,6 +353,7 @@ impl Desk {
                 old_rate: before.map_or(0.0, |before| before.chaos_per_divine),
                 names: &self.names,
                 icons: &icons,
+                orbs,
             };
             let sale = Table {
                 now: now.map_or(&[], |now| &now.sale),
@@ -362,14 +370,14 @@ impl Desk {
                 sale_height(sale.rows().rows.len()),
             );
             boxed(ui, at.total, "total", INSIDE, |ui| {
-                boxes::total_box(ui, now, before, self.unit);
+                boxes::total_box(ui, now, before, self.unit, orbs);
             });
             boxed(ui, at.chart, "chart", INSIDE, |ui| {
-                boxes::chart_box(ui, &self.history, self.unit);
+                boxes::chart_box(ui, &self.history, self.unit, orbs);
             });
             let mut unit = self.unit;
             boxed(ui, at.rate, "rate", INSIDE, |ui| {
-                unit = boxes::rate_box(ui, rate, self.unit);
+                unit = boxes::rate_box(ui, rate, self.unit, orbs);
             });
             let (mut in_list, mut in_sale) = (Clicked::default(), Clicked::default());
             boxed(ui, at.list, "list", INSIDE, |ui| in_list = list.list(ui));
@@ -418,11 +426,7 @@ impl Desk {
     fn show_in(&mut self, unit: Unit) {
         if unit != self.unit {
             self.unit = unit;
-            let name = match unit {
-                Unit::Divine => "divine",
-                Unit::Chaos => "chaos",
-            };
-            let done = self.store.set_setting(UNIT, name);
+            let done = self.store.set_setting(UNIT, unit.code());
             self.note(done);
         }
     }
@@ -588,8 +592,8 @@ mod tests {
         },
     };
     use eframe::egui::{
-        Color32, Context, Event as Input, Key, Modifiers, PointerButton, RawInput, Rect, Shape,
-        UiBuilder, Vec2, pos2, vec2,
+        Color32, Context, Event as Input, Key, Modifiers, PointerButton, Pos2, RawInput, Rect,
+        Shape, UiBuilder, Vec2, pos2, vec2,
     };
     use std::{
         path::PathBuf,
@@ -599,7 +603,8 @@ mod tests {
     const NOW: i64 = 1_766_400_000_000;
     const MINUTE: i64 = 60_000;
 
-    /// One piece of text that can be seen.
+    /// One piece of text that can be seen, or the address of a picture in angle brackets.
+    #[derive(Clone)]
     struct Seen {
         text: String,
         rect: Rect,
@@ -701,9 +706,29 @@ mod tests {
                 });
             });
             output.textures_delta.clear();
-            fn walk(shape: &Shape, clip: Rect, all: &mut Vec<Seen>) {
+            let textures = self.ctx.tex_manager();
+            let address = |shape: &Shape| {
+                let textures = textures.read();
+                let name = &textures.meta(shape.texture_id())?.name;
+                name.starts_with("https").then(|| format!("<{name}>"))
+            };
+            type Address<'a> = &'a dyn Fn(&Shape) -> Option<String>;
+            fn walk(shape: &Shape, clip: Rect, address: Address, all: &mut Vec<Seen>) {
+                if let Some(text) = address(shape) {
+                    all.push(Seen {
+                        text,
+                        rect: shape.visual_bounding_rect(),
+                        clip,
+                        color: Color32::WHITE,
+                        struck: false,
+                        elided: false,
+                    });
+                }
                 match shape {
-                    Shape::Vec(shapes) => shapes.iter().for_each(|shape| walk(shape, clip, all)),
+                    Shape::Vec(shapes) => {
+                        let shapes = shapes.iter();
+                        shapes.for_each(|shape| walk(shape, clip, address, all));
+                    }
                     Shape::Text(text) => {
                         let (job, rect) = (&text.galley.job, text.visual_bounding_rect());
                         let format = &job.sections[0].format;
@@ -722,7 +747,7 @@ mod tests {
             }
             let mut all = vec![];
             for item in &output.shapes {
-                walk(&item.shape, item.clip_rect, &mut all);
+                walk(&item.shape, item.clip_rect, &address, &mut all);
             }
             all.retain(|seen| seen.clip.intersects(seen.rect));
             all
@@ -733,6 +758,9 @@ mod tests {
         }
         fn click(&mut self, text: &str) {
             let pos = find(&self.show(), text).rect.center();
+            self.click_at(pos);
+        }
+        fn click_at(&mut self, pos: Pos2) {
             for pressed in [true, false] {
                 let press = Input::PointerButton {
                     pos,
@@ -1166,6 +1194,94 @@ mod tests {
         }
     }
 
+    const DIVINE: &str = "<https://assets.poe.ninja/Divine Orb.webp>";
+    const CHAOS: &str = "<https://assets.poe.ninja/Chaos Orb.webp>";
+
+    /// The example after the pictures of both orbs have been fetched.
+    fn with_orbs(name: &str) -> Bench {
+        let mut bench = Bench::new(name, example());
+        let store = Store::open(&bench.file).unwrap();
+        for orb in &prices().entries[..2] {
+            store.save_icon(&orb.icon_url, &webp()).unwrap();
+        }
+        bench.page.opened(&bench.ctx, NOW);
+        bench
+    }
+
+    /// The picture that follows a text on the same line.
+    fn after<'a>(all: &'a [Seen], text: &str, picture: &str) -> &'a Seen {
+        let follows = |text: &Rect, picture: &Rect| {
+            (0.0..12.0).contains(&(picture.left() - text.right()))
+                && (picture.center().y - text.center().y).abs() < 4.0
+        };
+        let texts: Vec<_> = all.iter().filter(|seen| seen.text == text).collect();
+        all.iter()
+            .filter(|seen| seen.text == picture)
+            .find(|seen| texts.iter().any(|text| follows(&text.rect, &seen.rect)))
+            .unwrap_or_else(|| panic!("no {picture} after {text}"))
+    }
+
+    #[test]
+    fn both_orbs_are_pictures_everywhere_but_in_the_names_of_items() {
+        for size in [vec2(920.0, 600.0), vec2(1040.0, 700.0), vec2(1500.0, 950.0)] {
+            let mut bench = with_orbs(&format!("orbs-{}", size.x));
+            bench.size = size;
+            let all = bench.show();
+            let time = local_time(NOW - 400 * MINUTE);
+            for (text, picture) in [
+                ("128.28", DIVINE),
+                ("Lần trước 100.39", DIVINE),
+                ("Dump 1 0.386", DIVINE),
+                ("= 24.6", CHAOS),
+            ] {
+                after(&all, text, picture);
+            }
+            assert!(!find(&all, &format!(", {time}")).elided);
+            let head = find(&all, "Đơn giá").rect;
+            let below = |seen: &&Seen| {
+                seen.text == DIVINE && (0.0..12.0).contains(&(seen.rect.top() - head.bottom()))
+            };
+            assert_eq!(all.iter().filter(below).count(), 2, "one for each column");
+            let mut whole = all.clone();
+            whole.extend(bottom(&mut bench));
+            for (text, picture) in [
+                ("= 0.0407", DIVINE),
+                ("Tổng 17.54", DIVINE),
+                ("12", DIVINE),
+                ("10", CHAOS),
+            ] {
+                after(&whole, text, picture);
+            }
+            find(&whole, "· 4 Món");
+            find(&whole, "40 Exalted Orb");
+            let names = whole.iter().map(|seen| seen.text.as_str());
+            let named = |text: &&str| {
+                let orbs = ["Divine Orb", "Chaos Orb"];
+                orbs.iter().any(|orb| text.contains(orb)) && !orbs.contains(text)
+            };
+            let left: Vec<_> = names
+                .filter(|text| !text.starts_with('<'))
+                .filter(named)
+                .collect();
+            assert!(left.is_empty(), "{left:?}");
+        }
+    }
+
+    #[test]
+    fn a_click_on_the_other_orb_changes_the_unit() {
+        let mut bench = with_orbs("orb-buttons");
+        let all = bench.show();
+        let title = find(&all, "Tỷ giá").rect;
+        let button = |seen: &&Seen| {
+            seen.text == CHAOS && (seen.rect.center().y - title.center().y).abs() < 6.0
+        };
+        bench.click_at(all.iter().find(button).unwrap().rect.center());
+        let all = bench.show();
+        after(&all, "3,155.64", CHAOS);
+        after(&all, "Dump 1 10", CHAOS);
+        after(&bottom(&mut bench), "12", DIVINE);
+    }
+
     #[test]
     fn the_first_refresh_has_nothing_to_compare_with() {
         let mut bench = Bench::opened("first", example().map(|saved| saved[1..].to_vec()));
@@ -1202,10 +1318,10 @@ mod tests {
         assert_eq!(points.len(), 2);
         for (point, minutes, total) in [(points[0], 400, "100.39"), (points[1], 1, "128.28")] {
             bench.frame(vec![Input::PointerMoved(point)]);
-            find(
-                &bench.show(),
-                &format!("{}\n{total} Divine Orb", local_time(NOW - minutes * MINUTE)),
-            );
+            let all = bench.show();
+            find(&all, &local_time(NOW - minutes * MINUTE));
+            let total = format!("{total} Divine Orb");
+            assert!(all.iter().any(|seen| seen.text == total && !seen.elided));
         }
     }
 

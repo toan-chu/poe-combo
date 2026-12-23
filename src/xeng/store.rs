@@ -3,6 +3,7 @@
 //! It holds the account name and a list of the player's items, but no password, cookie or token.
 
 use super::prices::PriceTable;
+use super::text::Unit;
 use super::value::{Line, Snapshot, total, unpriced};
 use super::*;
 use rusqlite::{Connection, OptionalExtension, Params, Row, params};
@@ -427,11 +428,29 @@ impl Store {
         Ok(names.into_iter().collect())
     }
 
-    /// Addresses of the icons one refresh still misses, in the order of its lines.
+    /// The address of the picture of an orb, None before the first prices.
+    pub fn orb_icon(&self, league: &str, unit: Unit) -> Answer<Option<String>> {
+        self.one(
+            "SELECT icon_url FROM price WHERE league = ?1 AND code = ?2 AND icon_url <> ''",
+            [league, unit.code()],
+            |row| row.get(0),
+        )
+    }
+
+    /// Addresses of the icons one refresh still misses: first the two orbs, which are all over
+    /// the page, then those of its lines in their order.
     pub fn wanted_icons(&self, refresh: i64) -> Answer<Vec<String>> {
         self.all(
-            "SELECT url FROM refresh_line JOIN icon ON icon.id = icon_id
-             WHERE refresh_id = ?1 AND image IS NULL GROUP BY url ORDER BY MIN(line)",
+            "SELECT url FROM (
+               SELECT icon_url AS url, CASE code WHEN 'divine' THEN -2 ELSE -1 END AS line
+               FROM price JOIN profile USING (league) JOIN refresh ON profile_id = profile.id
+               WHERE refresh.id = ?1 AND code IN ('divine', 'chaos') AND icon_url <> ''
+               UNION ALL
+               SELECT url, line FROM refresh_line JOIN icon ON icon.id = icon_id
+               WHERE refresh_id = ?1
+             )
+             WHERE url NOT IN (SELECT url FROM icon WHERE image IS NOT NULL)
+             GROUP BY url ORDER BY MIN(line)",
             [refresh],
             |row| row.get(0),
         )
@@ -439,7 +458,8 @@ impl Store {
 
     pub fn save_icon(&self, url: &str, image: &[u8]) -> Answer<()> {
         self.db.execute(
-            "UPDATE icon SET image = ?2 WHERE url = ?1",
+            "INSERT INTO icon (url, image) VALUES (?1, ?2)
+             ON CONFLICT (url) DO UPDATE SET image = excluded.image",
             params![url, image],
         )?;
         Ok(())
@@ -644,6 +664,30 @@ mod tests {
         store.save_icon(url, b"RIFF").unwrap();
         assert!(store.wanted_icons(refresh).unwrap().is_empty());
         assert_eq!(store.icon(url).unwrap().as_deref(), Some(&b"RIFF"[..]));
+    }
+
+    #[test]
+    fn both_orbs_have_a_picture_even_when_the_stash_holds_neither() {
+        let mut store = Store::in_memory();
+        let profile = store.profile("A#1", "Standard").unwrap().id;
+        let icon = |store: &Store, unit| store.orb_icon("Standard", unit).unwrap();
+        assert_eq!(icon(&store, Unit::Divine), None);
+        store
+            .save_prices("Standard", "Currency", None, &prices().entries, 8_000)
+            .unwrap();
+        let rune = snapshot(1_000, vec![line("C", "Rune", 1, None)]);
+        let refresh = store.save_snapshot(profile, "trade", &rune).unwrap();
+        let address = |name| format!("https://assets.poe.ninja/{name}.webp");
+        let [divine, chaos, rune] = ["Divine Orb", "Chaos Orb", "Rune"].map(address);
+        assert_eq!(icon(&store, Unit::Divine).as_ref(), Some(&divine));
+        assert_eq!(icon(&store, Unit::Chaos).as_ref(), Some(&chaos));
+        assert_eq!(
+            store.wanted_icons(refresh).unwrap(),
+            [divine.clone(), chaos.clone(), rune.clone()]
+        );
+        store.save_icon(&chaos, b"RIFF").unwrap();
+        assert_eq!(store.wanted_icons(refresh).unwrap(), [divine, rune]);
+        assert_eq!(store.icon(&chaos).unwrap().as_deref(), Some(&b"RIFF"[..]));
     }
 
     #[test]

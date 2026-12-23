@@ -1,15 +1,16 @@
 //! The two lists of the page: what the stash holds, and what is on sale.
 
-use super::boxes::{FADED, INSIDE, TITLE, UNKNOWN, amount, line, stash_name, title};
+use super::boxes::{INSIDE, TITLE, UNKNOWN, amount, faded, line, stash_name, title};
 use super::layout::ROW;
+use super::orbs::{BODY, Ink, Orbs, SMALL};
 use super::rows::{Column, Row, Rows, Sort, rows};
 use super::text::{Unit, number};
 use super::value::Line;
 use super::*;
 use crate::appearance::{GOLD, LINE, MUTED, TEXT};
 use eframe::egui::{
-    Align, Color32, CursorIcon, Label, Layout, Pos2, Rect, RichText, ScrollArea, Sense, StrokeKind,
-    Ui, UiBuilder, Vec2, load::SizedTexture, pos2, vec2,
+    Align, Color32, CursorIcon, Layout, Pos2, Rect, RichText, ScrollArea, Sense, StrokeKind, Ui,
+    UiBuilder, Vec2, load::SizedTexture, pos2, vec2,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -106,6 +107,7 @@ pub struct Table<'a> {
     /// The names behind the codes of asking prices.
     pub names: &'a HashMap<String, String>,
     pub icons: &'a dyn Fn(&str) -> Option<SizedTexture>,
+    pub orbs: Orbs,
 }
 
 /// What the player clicked in this frame.
@@ -146,7 +148,7 @@ impl<'a> Table<'a> {
         } else {
             format!("{} Món", view.count)
         };
-        headline(ui, "Danh sách", &remark);
+        self.headline(ui, "Danh sách", &remark);
         if view.rows.is_empty() {
             return self.nothing(ui, "Chưa có món nào");
         }
@@ -170,14 +172,20 @@ impl<'a> Table<'a> {
             };
             remark = format!("Tổng {} · {} {what}", self.sum(view.total), view.count);
         }
-        headline(ui, "Đang treo bán · Merchant's Tab", &remark);
+        self.headline(ui, "Đang treo bán · Merchant's Tab", &remark);
         if view.rows.is_empty() {
             return self.nothing(ui, "Chưa treo món nào trong Merchant's Tab");
         }
         self.table(ui, &view, &ON_SALE, false, &|line, rate| {
             let ask = line.ask.as_ref().map_or_else(String::new, |ask| {
-                let currency = self.names.get(&ask.currency).unwrap_or(&ask.currency);
-                format!("{} {currency}", number(ask.amount))
+                let amount = number(ask.amount);
+                match Unit::of_code(&ask.currency) {
+                    Some(orb) => format!("{amount} {}", orb.sign()),
+                    None => {
+                        let name = self.names.get(&ask.currency).unwrap_or(&ask.currency);
+                        format!("{amount} {name}")
+                    }
+                }
             });
             vec![self.money(line.unit, rate), ask]
         })
@@ -286,13 +294,9 @@ impl<'a> Table<'a> {
 
     fn draw(&self, ui: &mut Ui, place: Rect, columns: &[Numbers], strip: Strip) {
         ui.painter().rect_filled(place, 2.0, strip.fill);
-        let look = |(text, color): (String, Color32)| {
-            let text = RichText::new(text);
-            if strip.gone {
-                text.color(FADED).strikethrough()
-            } else {
-                text.color(color)
-            }
+        let ink = |color| {
+            let ink = Ink { color, ..BODY };
+            if strip.gone { faded(ink) } else { ink }
         };
         let mut left = place.left() + INDENT;
         if let Some(url) = strip.icon {
@@ -300,9 +304,10 @@ impl<'a> Table<'a> {
             left += ICON + 10.0;
         }
         let (names, cells) = split(place, &columns[..strip.numbers.len()]);
-        write(ui, names.with_min_x(left), Align::Min, look(strip.name));
-        for (cell, number) in cells.into_iter().zip(strip.numbers) {
-            write(ui, cell, Align::Max, look(number));
+        let (name, color) = strip.name;
+        self.write(ui, names.with_min_x(left), Align::Min, &name, ink(color));
+        for (cell, (number, color)) in cells.into_iter().zip(strip.numbers) {
+            self.write(ui, cell, Align::Max, &number, ink(color));
         }
     }
 
@@ -326,11 +331,11 @@ impl<'a> Table<'a> {
         let (place, _) = ui.allocate_exact_size(size, Sense::hover());
         let (names, cells) = split(place, columns);
         let mut wanted = None;
-        if self.column(ui, names, Align::Min, "Vật phẩm", "", Some(Column::Name)) {
+        if self.column(ui, names, Align::Min, "Vật phẩm", None, Some(Column::Name)) {
             wanted = Some(Column::Name);
         }
         for (cell, column) in cells.into_iter().zip(columns) {
-            let unit = if column.money { self.unit.label() } else { "" };
+            let unit = column.money.then_some(self.unit);
             if self.column(ui, cell, Align::Max, column.title, unit, column.sort) {
                 wanted = column.sort;
             }
@@ -354,7 +359,7 @@ impl<'a> Table<'a> {
         place: Rect,
         align: Align,
         title: &str,
-        unit: &str,
+        unit: Option<Unit>,
         sort: Option<Column>,
     ) -> bool {
         let arrow = match sort {
@@ -363,30 +368,45 @@ impl<'a> Table<'a> {
             _ => "",
         };
         let (above, below) = place.split_top_bottom_at_y(place.top() + 20.0);
-        let text = RichText::new(format!("{title}{arrow}")).color(MUTED);
-        write(ui, above, align, text);
-        write(
-            ui,
-            below,
-            align,
-            RichText::new(unit).size(11.0).color(MUTED),
-        );
+        let ink = Ink {
+            color: MUTED,
+            ..BODY
+        };
+        self.write(ui, above, align, &format!("{title}{arrow}"), ink);
+        if let Some(unit) = unit {
+            self.write(ui, below, align, &unit.sign().to_string(), SMALL);
+        }
         sort.is_some()
             && ui
                 .interact(place, ui.scope_id().with(title), Sense::click())
                 .on_hover_cursor(CursorIcon::PointingHand)
                 .clicked()
     }
-}
 
-/// The title of a box, and a remark in its other corner.
-fn headline(ui: &mut Ui, name: &str, remark: &str) {
-    line(ui, TITLE, |ui| {
-        title(ui, name);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.add(Label::new(RichText::new(remark).color(MUTED)).truncate());
+    /// The title of a box, and a remark in its other corner.
+    fn headline(&self, ui: &mut Ui, name: &str, remark: &str) {
+        let ink = Ink {
+            color: MUTED,
+            ..BODY
+        };
+        line(ui, TITLE, |ui| {
+            title(ui, name);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                self.orbs.write(ui, remark, ink);
+            });
         });
-    });
+    }
+
+    /// Text in the middle of its place.
+    fn write(&self, ui: &mut Ui, place: Rect, align: Align, text: &str, ink: Ink) {
+        let layout = if align == Align::Max {
+            Layout::right_to_left(Align::Center)
+        } else {
+            Layout::left_to_right(Align::Center)
+        };
+        let inside = UiBuilder::new().max_rect(place).layout(layout);
+        self.orbs.write(&mut ui.new_child(inside), text, ink);
+    }
 }
 
 /// The place for the names, and one for each column of numbers.
@@ -399,16 +419,4 @@ fn split(row: Rect, columns: &[Numbers]) -> (Rect, Vec<Rect>) {
     });
     let cells = cells.collect();
     (rest, cells)
-}
-
-/// Text in the middle of its place. A click goes through it to the row below.
-fn write(ui: &mut Ui, place: Rect, align: Align, text: RichText) {
-    let layout = if align == Align::Max {
-        Layout::right_to_left(Align::Center)
-    } else {
-        Layout::left_to_right(Align::Center)
-    };
-    let inside = UiBuilder::new().max_rect(place).layout(layout);
-    let label = Label::new(text).truncate().selectable(false);
-    ui.new_child(inside).add(label);
 }

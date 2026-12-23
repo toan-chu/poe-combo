@@ -18,6 +18,34 @@ impl Unit {
         }
     }
 
+    /// What the trade site and poe.ninja call it.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Divine => "divine",
+            Self::Chaos => "chaos",
+        }
+    }
+
+    pub fn of_code(code: &str) -> Option<Self> {
+        [Self::Divine, Self::Chaos]
+            .into_iter()
+            .find(|unit| unit.code() == code)
+    }
+
+    /// Holds the place of the orb in a text until the text is drawn. No font has either sign.
+    pub fn sign(self) -> char {
+        match self {
+            Self::Divine => '\u{E000}',
+            Self::Chaos => '\u{E001}',
+        }
+    }
+
+    pub fn of_sign(sign: char) -> Option<Self> {
+        [Self::Divine, Self::Chaos]
+            .into_iter()
+            .find(|unit| unit.sign() == sign)
+    }
+
     pub fn convert(self, divine: f64, chaos_per_divine: f64) -> f64 {
         match self {
             Self::Divine => divine,

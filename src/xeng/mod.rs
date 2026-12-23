@@ -10,6 +10,7 @@ pub mod http;
 pub mod icons;
 pub mod layout;
 pub mod limiter;
+pub mod orbs;
 pub mod prices;
 pub mod rows;
 pub mod setup;
