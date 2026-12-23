@@ -55,3 +55,24 @@ Làm theo [spec](specs/2026-12-22-xengpoe.md) và [plan](plan/2026-12-22-xengpoe
 - Lùi đồng hồ máy khi đang bị giới hạn thì chỉ chờ lại đúng thời gian trang yêu cầu, không chờ thêm số giờ đã lùi.
 - Bấm Dừng thì báo ngay, không đợi lượt gọi đang dở.
 - Biểu đồ có vạch chia tròn số, và chỉ còn đường nối khi có hơn 60 lần tải. Tổng quá dài thì chữ nhỏ lại, không cắt số.
+
+## XèngPOE, sửa sau lần chạy thật, 23/12/2026
+
+Người dùng chạy bản release trên Windows. Lúc 00:19, app tải được 49 món trong Merchant's Tab, nên phần gọi trang giao dịch và poe.ninja thật chạy đúng. Sau khi người dùng để thêm currency tab ở chế độ Public, app bị trang giao dịch chặn 600 giây lúc 01:11 và 08:13, không lần nào tải xong.
+
+**Nguyên nhân.** Trang giao dịch có một mức giới hạn không báo trong header, khoảng 9 đến 15 lượt tìm trong 5 phút. Kho vừa quá 100 món thì app cần từ 10 lượt tìm trở lên. Bị chặn xong, app đọc lại từ đầu rồi lại bị chặn.
+
+**Đã sửa** trên nhánh `xengpoe-sua-tai-kho`, chỉ trong `src/xeng/`. Cách đọc mới nằm ở mục 6 và 13 của [spec](specs/2026-12-22-xengpoe.md).
+
+**Đã kiểm**
+
+- `cargo test --locked` đạt 138/138, gồm 24 phép thử cũ của Combo. Định dạng và lint đạt. Vẫn chạy qua Wine.
+- Phép thử dựng lại đúng lỗi (49 món trong Merchant's Tab, 90 chồng currency, trang giả chặn từ lượt tìm thứ 9) hỏng với bản cũ và đạt với bản sửa.
+- 400 kho ngẫu nhiên, đủ loại đồ, trang giả có mức ẩn: không lần nào bị chặn, không sót món, số lượng khớp từng món.
+- Chạy app qua Wine với trang giả theo giờ thật: 139 món mất khoảng 14 giây. Bị chặn thì đếm ngược. Bấm Dừng rồi Tải lại không gọi sớm.
+- Bộ lọc `stack_size` và `fee` có trong danh sách bộ lọc hiện tại của trang giao dịch.
+
+**Chưa kiểm**
+
+- Bản sửa chưa gọi trang giao dịch thật.
+- Chưa biết chính xác mức ẩn của trang, nên 8 lượt tìm trong 5 phút là con số chọn theo những lần đã thấy.

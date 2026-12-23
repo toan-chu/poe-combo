@@ -57,7 +57,7 @@ Bấm **XèngPOE** ở góc phải trên để xem các kho Path of Exile 2 mà 
 
 1. Trong game, bấm chuột phải vào tên kho rồi chọn **Public**. Kho cơ bản không có lựa chọn này, cần Premium Stash Tab hoặc kho chuyên dụng như Currency Stash Tab. [Hướng dẫn kèm hình](https://maxroll.gg/poe2/resources/stash-tab-guide)
 2. Trong app, nhập tên tài khoản đủ cả phần số, ví dụ `TenTaiKhoan#1234`, chọn mùa giải, đọc phần cảnh báo rồi bấm **Lưu và tải kho**. Không cần đăng nhập và app không bao giờ hỏi mật khẩu.
-3. Mỗi lần mở XèngPOE, số liệu tự tải lại, trừ khi bạn vừa rời trang hoặc vừa tải xong chưa quá 5 phút. Nút **Tải lại** luôn dùng được. Khoảng 100 món thì mất chừng 5 giây, 1.000 món thì khoảng 12 phút, vì app chỉ dùng tối đa 75% số lượt trang giao dịch cho phép. Mỗi chồng currency tính là một món.
+3. Mỗi lần mở XèngPOE, số liệu tự tải lại, trừ khi bạn vừa rời trang hoặc vừa tải xong chưa quá 5 phút. Nút **Tải lại** luôn dùng được. Khoảng 100 món thì mất chừng 5 giây, 250 món khoảng nửa phút, 400 món hơn 5 phút, vì app giữ dưới số lượt mà trang giao dịch cho phép. Mỗi chồng currency tính là một món.
 
 **Cần biết trước khi dùng**
 
@@ -78,6 +78,7 @@ Bấm **XèngPOE** ở góc phải trên để xem các kho Path of Exile 2 mà 
 | Tool khác cũng dùng phím Arm/pause | Đổi ô **Arm/pause** sang một phím còn trống. |
 | Combo thử không gõ vào Notepad hoặc Word | Dùng cửa sổ mở bằng **Test with TXT** trong PoE Combo. |
 | XèngPOE báo **Không thấy món nào** | Tên tài khoản đủ cả phần số, đúng mùa giải, kho đã để **Public** và có đồ. Đồ vừa bỏ vào kho cần vài phút mới lên trang giao dịch. |
+| XèngPOE báo **Trang giao dịch tạm chặn** | Trang chặn mọi lượt gọi từ mạng của bạn, thường là 10 phút, vì có quá nhiều lượt tìm từ app, trình duyệt hoặc tool khác. Cứ để đó, app tự đọc tiếp khi hết giờ. |
 | XèngPOE báo **Trang giao dịch đang giới hạn** | Trang đếm chung lượt của app, trình duyệt và các tool giao dịch khác trên cùng mạng. Đợi tới giờ ghi trong thông báo rồi bấm **Tải lại**. |
 | Một món hiện **—** ở cột giá | poe.ninja chưa có giá cho món đó, hoặc đó là unique chưa giám định. Món này không được tính vào tổng. |
 | Vừa đổi cửa sổ trong lúc chờ | Combo bị hủy. Windows chuyển tiêu điểm và gửi phím bằng các thao tác riêng. App kiểm lại cửa sổ trước khi gửi và khi Windows chuyển tiếp phím. |
