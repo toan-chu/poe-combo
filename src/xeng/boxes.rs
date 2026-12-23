@@ -132,7 +132,7 @@ pub fn total_box(
             };
             text_line(ui, orbs, CHANGE, &change(now, then), Ink { color, ..BODY });
             let time = local_time(before.finished_at);
-            let text = format!("Lần trước {}, {time}", worth(before));
+            let text = format!("Lần trước {} · {time}", worth(before));
             text_line(ui, orbs, NOTE, &text, SMALL);
         }
         (Some(_), None) => text_line(ui, orbs, NOTE, "Chưa có lần trước để so sánh", SMALL),

@@ -1,9 +1,10 @@
 //! The XèngPOE page: shows what the store holds and tells the worker what to do.
 
 use super::boxes::{self, INSIDE, boxed};
+use super::button::refresh_button;
 use super::http::WebHttp;
 use super::icons::decode;
-use super::layout::{BAR, GAP, bento};
+use super::layout::{self, BAR, GAP, bento};
 use super::orbs::Orbs;
 use super::rows::Sort;
 use super::setup::{Choice, Setup};
@@ -15,8 +16,8 @@ use super::worker::{Connect, Event, Worker};
 use super::*;
 use crate::appearance::{self, GOLD, MUTED, RED};
 use eframe::egui::{
-    self, Align, Button, Label, Layout, Margin, Rect, RichText, ScrollArea, Sense, TextEdit,
-    TextureFilter, TextureHandle, TextureOptions, Ui, load::SizedTexture, vec2,
+    self, Align, Label, Layout, Margin, Rect, RichText, ScrollArea, Sense, TextEdit, TextureFilter,
+    TextureHandle, TextureOptions, Ui, UiBuilder, Vec2, load::SizedTexture, pos2, vec2,
 };
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -32,10 +33,8 @@ const PROFILE: &str = "profile";
 const WARNED: &str = "warned";
 /// The setting that holds the orb every amount is shown in.
 const UNIT: &str = "unit";
-/// The bar on top holds two lines of this height.
-const LINE: f32 = 26.0;
 const NOTICE: f32 = 28.0;
-const SEARCH: f32 = 194.0;
+const SEARCH: &str = "Tìm tên vật phẩm hoặc kho";
 
 const NOTHING_FOUND: &str = "Không thấy món nào. Kiểm tra tên tài khoản, mùa giải, kho đã để công khai và có đồ, hoặc đợi vài phút";
 const NO_PRICES: &str = "Chưa lấy được giá từ poe.ninja, lần tải này không được lưu";
@@ -431,47 +430,58 @@ impl Desk {
         }
     }
 
-    /// Whose stash this is and how recent it is. Stays in place while the page scrolls.
+    /// Stays in place while the page scrolls.
     fn bar(&mut self, ui: &mut Ui, now: i64) {
         let (place, _) = ui.allocate_exact_size(vec2(ui.available_width(), BAR), Sense::hover());
-        boxed(ui, place, "bar", vec2(14.0, 10.0), |ui| {
-            let spacing = ui.spacing_mut();
-            spacing.interact_size.y = LINE;
-            spacing.button_padding.y = 3.0;
-            spacing.item_spacing.y = 4.0;
-            ui.horizontal(|ui| self.account_line(ui));
-            ui.horizontal(|ui| self.time_line(ui, now));
-        });
-    }
-
-    fn account_line(&mut self, ui: &mut Ui) {
-        if let Some(profile) = &self.profile {
-            ui.label(format!("{} · {}", profile.account, profile.league));
-        }
-        if ui.button("Đổi").clicked() {
-            let done = self.choose_account();
-            self.note(done);
-        }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let size = vec2(96.0, LINE);
-            if self.progress.is_some() {
-                if ui.add(Button::new("Dừng").min_size(size)).clicked() {
+        boxed(ui, place, "bar", Vec2::ZERO, |ui| {
+            let at = layout::bar(place);
+            self.whose(ui, at.account);
+            let search = TextEdit::singleline(&mut self.search)
+                .hint_text(SEARCH)
+                .margin(Margin::symmetric(12, 7));
+            ui.put(at.search, search);
+            self.how_recent(ui, at.status, now);
+            let running = self.progress.is_some();
+            if refresh_button(ui, at.button, running) {
+                if running {
                     self.stop();
+                } else {
+                    self.refresh();
                 }
-            } else if ui
-                .add(appearance::primary("Tải lại").min_size(size))
-                .clicked()
-            {
-                self.refresh();
             }
         });
     }
 
-    fn time_line(&mut self, ui: &mut Ui, now: i64) {
-        let (text, color) = match (&self.progress, &self.now) {
+    /// The account with the button to change it, and the league below.
+    fn whose(&mut self, ui: &mut Ui, place: Rect) {
+        let mut ui = ui.new_child(UiBuilder::new().max_rect(place));
+        ui.spacing_mut().button_padding.y = 3.0;
+        boxes::line(&mut ui, 30.0, |ui| {
+            if let Some(profile) = &self.profile {
+                ui.scope(|ui| {
+                    ui.set_max_width(ui.available_width() - 60.0);
+                    ui.add(Label::new(&profile.account).truncate());
+                });
+            }
+            if ui.button("Đổi").clicked() {
+                let done = self.choose_account();
+                self.note(done);
+            }
+        });
+        if let Some(profile) = &self.profile {
+            boxes::line(&mut ui, 24.0, |ui| {
+                let league = RichText::new(&profile.league).size(13.0).color(MUTED);
+                ui.add(Label::new(league).truncate());
+            });
+        }
+    }
+
+    /// What is being read right now, or how recent the numbers are.
+    fn how_recent(&self, ui: &mut Ui, place: Rect, now: i64) {
+        let (lines, color) = match (&self.progress, &self.now) {
             (Some(progress), _) => (progress_text(progress, now), GOLD),
             (None, Some(snapshot)) => (updated(snapshot), MUTED),
-            (None, None) => ("Chưa tải lần nào".into(), MUTED),
+            (None, None) => (vec!["Chưa tải lần nào".into()], MUTED),
         };
         if self
             .progress
@@ -480,17 +490,17 @@ impl Desk {
             // For the seconds that are left.
             ui.ctx().request_repaint_after(Duration::from_secs(1));
         }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let search = TextEdit::singleline(&mut self.search)
-                .hint_text("Tên vật phẩm hoặc kho")
-                .desired_width(SEARCH)
-                .margin(Margin::symmetric(8, 3));
-            ui.add(search);
-            ui.label(RichText::new("Tìm").color(MUTED));
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                ui.add(Label::new(RichText::new(text).size(13.0).color(color)).truncate());
-            });
-        });
+        let height = 17.0;
+        let mut top = place.center().y - lines.len() as f32 * height / 2.0;
+        for text in lines {
+            let row = Rect::from_min_size(pos2(place.left(), top), vec2(place.width(), height));
+            let inside = UiBuilder::new()
+                .max_rect(row)
+                .layout(Layout::right_to_left(Align::Center));
+            let text = RichText::new(text).size(12.0).color(color);
+            ui.new_child(inside).add(Label::new(text).truncate());
+            top += height;
+        }
     }
 }
 
@@ -506,27 +516,28 @@ pub fn should_refresh_on_open(
     !running && !recent(left_at) && !recent(finished_at)
 }
 
-pub fn progress_text(progress: &Progress, now: i64) -> String {
+/// One line, and a second one while something has to be waited for.
+pub fn progress_text(progress: &Progress, now: i64) -> Vec<String> {
     let (step, next) = match progress {
-        Progress::Searching { .. } => ("Đang tìm đồ trong kho công khai".into(), "tìm tiếp"),
-        Progress::Reading { done, total, .. } => (format!("Đã đọc {done}/{total} món"), "đọc tiếp"),
-        Progress::Blocked { .. } => ("Trang giao dịch tạm chặn".into(), "tự đọc tiếp"),
+        Progress::Searching { .. } => ("Đang tìm đồ trong kho công khai".into(), "Tìm tiếp"),
+        Progress::Reading { done, total, .. } => (format!("Đã đọc {done}/{total} món"), "Đọc tiếp"),
+        Progress::Blocked { .. } => ("Trang giao dịch tạm chặn".into(), "Tự đọc tiếp"),
         Progress::Pricing => ("Đang lấy giá từ poe.ninja".into(), ""),
     };
-    match progress.until() {
-        Some(until) => format!("{step}, {next} sau {}", countdown(until - now)),
-        None => step,
-    }
+    let wait = |until| format!("{next} sau {}", countdown(until - now));
+    let mut lines = vec![step];
+    lines.extend(progress.until().map(wait));
+    lines
 }
 
 pub fn explain(error: &SourceError) -> String {
     match error {
         SourceError::Stopped => "Đã dừng".into(),
         SourceError::Offline(_) => {
-            "Không kết nối được trang giao dịch. Bấm Tải lại để thử lại".into()
+            "Không kết nối được trang giao dịch. Bấm nút tải lại để thử lại".into()
         }
         SourceError::Limited { until } => format!(
-            "Trang giao dịch đang giới hạn. Bấm Tải lại sau {}",
+            "Trang giao dịch đang giới hạn. Bấm nút tải lại sau {}",
             local_time(*until)
         ),
         SourceError::Refused(_) => "Trang giao dịch từ chối yêu cầu".into(),
@@ -538,12 +549,12 @@ pub fn explain(error: &SourceError) -> String {
     }
 }
 
-/// How recent the numbers are, and what they lack.
-fn updated(snapshot: &Snapshot) -> String {
+/// How recent the numbers are and what they lack, in lines.
+fn updated(snapshot: &Snapshot) -> Vec<String> {
     let (day, hour) = day_and_hour(snapshot.finished_at);
-    let mut parts = vec![format!("Cập nhật {day} {hour}")];
+    let mut lines = vec![format!("Cập nhật {day} {hour}")];
     if snapshot.missing > 0 {
-        parts.push(format!("Thiếu {} món", snapshot.missing));
+        lines[0] += &format!(" · Thiếu {} món", snapshot.missing);
     }
     if snapshot.priced_at > 0 {
         let (price_day, price_hour) = day_and_hour(snapshot.priced_at);
@@ -552,10 +563,10 @@ fn updated(snapshot: &Snapshot) -> String {
         } else {
             format!("{price_day} {price_hour}")
         };
-        parts.push(format!("Giá poe.ninja lúc {when}"));
+        lines.push(format!("Giá poe.ninja lúc {when}"));
     }
-    parts.push("Dữ liệu có thể trễ vài phút".into());
-    parts.join(" · ")
+    lines.push("Dữ liệu có thể trễ vài phút".into());
+    lines
 }
 
 /// The page while its file cannot be opened. True once the player asks for a new file.
@@ -771,6 +782,30 @@ mod tests {
                 self.frame(vec![Input::PointerMoved(pos), press]);
             }
         }
+        /// The large button at the end of the bar.
+        fn button(&self) -> Pos2 {
+            let bar = Rect::from_min_size(pos2(16.0, 120.0), vec2(self.size.x - 32.0, BAR));
+            layout::bar(bar).button.center()
+        }
+        fn press(&mut self) {
+            self.show();
+            self.click_at(self.button());
+        }
+        /// What the button does, as told once the pointer rests on it. A click hides that until
+        /// the pointer comes back.
+        fn button_says(&mut self) -> &'static str {
+            for place in [pos2(1.0, 1.0), self.button()] {
+                self.frame(vec![Input::PointerMoved(place)]);
+                for _ in 0..60 {
+                    self.frame(vec![]);
+                }
+            }
+            let all = self.show();
+            let told = |name: &&str| all.iter().any(|seen| seen.text == *name);
+            let told: Vec<_> = ["Tải lại", "Dừng"].into_iter().filter(told).collect();
+            assert_eq!(told.len(), 1, "{told:?}");
+            told[0]
+        }
         /// Replaces everything in the focused field.
         fn retype(&mut self, text: &str) {
             let key = Input::Key {
@@ -952,20 +987,20 @@ mod tests {
             ),
             (
                 Progress::Searching { until: Some(later) },
-                "Đang tìm đồ trong kho công khai, tìm tiếp sau 2:31",
+                "Đang tìm đồ trong kho công khai\nTìm tiếp sau 2:31",
             ),
             (reading(None), "Đã đọc 180/400 món"),
             (
                 reading(Some(later)),
-                "Đã đọc 180/400 món, đọc tiếp sau 2:31",
+                "Đã đọc 180/400 món\nĐọc tiếp sau 2:31",
             ),
             (
                 Progress::Blocked { until: later },
-                "Trang giao dịch tạm chặn, tự đọc tiếp sau 2:31",
+                "Trang giao dịch tạm chặn\nTự đọc tiếp sau 2:31",
             ),
             (Progress::Pricing, "Đang lấy giá từ poe.ninja"),
         ] {
-            assert_eq!(progress_text(&progress, NOW), text);
+            assert_eq!(progress_text(&progress, NOW).join("\n"), text);
         }
     }
 
@@ -978,17 +1013,18 @@ mod tests {
         bench.wait("Cập nhật ");
         bench.page.left(start + 10 * MINUTE);
         bench.page.opened(&bench.ctx, start + 14 * MINUTE);
-        assert!(has(&bench.show(), "Tải lại"));
+        assert_eq!(bench.button_says(), "Tải lại");
         let mut site = bench.http.site.lock().unwrap(); // so that there is time to stop it
         site.block_at = vec![site.calls.len() + 1];
         drop(site);
-        bench.click("Tải lại");
+        bench.press();
         bench.wait("Trang giao dịch tạm chặn");
-        bench.click("Dừng");
+        assert_eq!(bench.button_says(), "Dừng");
+        bench.press();
         bench.wait("Đã dừng");
         bench.page.left(start + 20 * MINUTE);
         bench.page.opened(&bench.ctx, start + 26 * MINUTE);
-        assert!(has(&bench.show(), "Dừng"));
+        assert_eq!(bench.button_says(), "Dừng");
     }
 
     #[test]
@@ -1002,26 +1038,71 @@ mod tests {
             (200, "Trang giao dịch đã thay đổi, cần bản ứng dụng mới"),
             (
                 503,
-                "Không kết nối được trang giao dịch. Bấm Tải lại để thử lại",
+                "Không kết nối được trang giao dịch. Bấm nút tải lại để thử lại",
             ),
         ] {
             let mut bench = Bench::opened(&format!("refused-{status}"), example());
-            assert!(has(
-                &bench.show(),
-                "TenTaiKhoan#1234 · Conquerors of Wraeclast"
-            ));
             bench.http.answer_with(vec![reply(status, &[], "<html>")]);
-            bench.click("Tải lại");
+            bench.press();
             bench.wait(text);
-            assert!(has(
-                &bench.show(),
-                &format!(
-                    "Cập nhật {} · Thiếu 2 món · Giá poe.ninja lúc",
-                    local_time(NOW - MINUTE)
-                )
-            ));
+            let updated = format!("Cập nhật {} · Thiếu 2 món", local_time(NOW - MINUTE));
+            find(&bench.show(), &updated);
             assert_eq!(bench.http.searches(), 1);
         }
+    }
+
+    #[test]
+    fn the_bar_shows_all_it_has_to_say_at_three_sizes() {
+        for size in [vec2(920.0, 600.0), vec2(1040.0, 700.0), vec2(1500.0, 950.0)] {
+            let mut bench = Bench::opened(&format!("bar-{}", size.x), example());
+            bench.size = size;
+            let all = bench.show();
+            let (updated, prices) = (local_time(NOW - MINUTE), local_time(NOW - 30 * MINUTE));
+            for text in [
+                "TenTaiKhoan#1234",
+                "Conquerors of Wraeclast",
+                "Đổi",
+                SEARCH,
+                &format!("Cập nhật {updated} · Thiếu 2 món"),
+                &format!("Giá poe.ninja lúc {}", &prices[prices.len() - 5..]),
+                "Dữ liệu có thể trễ vài phút",
+            ] {
+                let seen = find(&all, text);
+                assert!(!seen.elided, "{text} at {size:?}");
+                assert!(seen.clip.expand(1.0).contains_rect(seen.rect), "{text}");
+            }
+            let bar = Rect::from_min_size(pos2(16.0, 120.0), vec2(size.x - 32.0, BAR));
+            let in_bar: Vec<_> = all
+                .iter()
+                .filter(|seen| bar.intersects(seen.rect))
+                .collect();
+            assert_eq!(in_bar.len(), 7);
+            for (n, one) in in_bar.iter().enumerate() {
+                assert!(bar.contains_rect(one.rect), "{} at {size:?}", one.text);
+                for other in &in_bar[n + 1..] {
+                    let apart = !one.rect.shrink(1.0).intersects(other.rect.shrink(1.0));
+                    assert!(apart, "{} and {} at {size:?}", one.text, other.text);
+                }
+            }
+            let hint = find(&all, SEARCH).rect;
+            assert!(layout::bar(bar).search.contains_rect(hint));
+        }
+    }
+
+    #[test]
+    fn a_long_account_name_is_cut_before_the_button_beside_it() {
+        let mut bench = Bench::opened("long-name", example());
+        bench.size = vec2(920.0, 600.0);
+        let Some(Ok(desk)) = &mut bench.page.desk else {
+            panic!("no page")
+        };
+        let account = "MotTenTaiKhoanDaiHonMucBinhThuong#1234";
+        desk.profile.as_mut().unwrap().account = account.into();
+        let all = bench.show();
+        let (name, change) = (find(&all, account), find(&all, "Đổi"));
+        let bar = Rect::from_min_size(pos2(16.0, 120.0), vec2(888.0, BAR));
+        assert!(name.elided && name.rect.right() < change.rect.left());
+        assert!(change.rect.right() <= layout::bar(bar).account.right());
     }
 
     #[test]
@@ -1058,15 +1139,19 @@ mod tests {
             })
         };
         let (day, hour) = day_and_hour(NOW);
+        let lately = "Dữ liệu có thể trễ vài phút".to_owned();
+        let updated = format!("Cập nhật {day} {hour}");
         assert_eq!(
             at(NOW),
-            format!(
-                "Cập nhật {day} {hour} · Giá poe.ninja lúc {hour} · Dữ liệu có thể trễ vài phút"
-            )
+            [
+                updated.clone(),
+                format!("Giá poe.ninja lúc {hour}"),
+                lately.clone()
+            ]
         );
         let old = NOW - 3 * 24 * 60 * MINUTE;
-        assert!(at(old).contains(&format!("Giá poe.ninja lúc {}", local_time(old))));
-        assert!(!at(0).contains("poe.ninja"), "there was no price at all");
+        assert_eq!(at(old)[1], format!("Giá poe.ninja lúc {}", local_time(old)));
+        assert_eq!(at(0), [updated, lately], "there was no price at all");
     }
 
     #[test]
@@ -1081,7 +1166,7 @@ mod tests {
         bench.click("Tôi đã hiểu");
         bench.click("Lưu và tải kho");
         bench.wait("Cập nhật ");
-        assert!(has(&bench.show(), "Ten#1234 · Conquerors of Wraeclast"));
+        find(&bench.show(), "Ten#1234");
         let calls = bench.http.site.lock().unwrap().calls.join("\n");
         assert!(
             calls.contains(r#""account":{"input":"Ten#1234"}"#),
@@ -1108,7 +1193,7 @@ mod tests {
         store
             .set_setting("trade_blocked_until", &(bench.now + 600_000).to_string())
             .unwrap();
-        bench.click("Tải lại");
+        bench.press();
         bench.wait("Trang giao dịch tạm chặn");
         bench.click("Đổi");
         bench.wait("Conquerors of Wraeclast"); // the list arrives although the old refresh waits ten minutes
@@ -1122,7 +1207,7 @@ mod tests {
         bench.wait("Conquerors of Wraeclast");
         bench.click("Lưu và tải kho"); // the warning was accepted before and is not asked again
         bench.wait("Cập nhật ");
-        assert!(has(&bench.show(), "Khac#1 · Conquerors of Wraeclast"));
+        find(&bench.show(), "Khac#1");
         let count = |account| {
             store
                 .history(
@@ -1144,7 +1229,7 @@ mod tests {
             bench.size = size;
             let all = bench.show();
             let before = format!(
-                "Lần trước 100.39 Divine Orb, {}",
+                "Lần trước 100.39 Divine Orb · {}",
                 local_time(NOW - 400 * MINUTE)
             );
             for text in [
@@ -1177,7 +1262,7 @@ mod tests {
         let mut bench = Bench::opened("unit", example());
         bench.click("Chaos Orb");
         let before = format!(
-            "Lần trước 2,600 Chaos Orb, {}",
+            "Lần trước 2,600 Chaos Orb · {}",
             local_time(NOW - 400 * MINUTE)
         );
         for _ in 0..2 {
@@ -1233,20 +1318,18 @@ mod tests {
                 ("Lần trước 100.39", DIVINE),
                 ("Dump 1 0.386", DIVINE),
                 ("= 24.6", CHAOS),
+                ("Đơn giá", DIVINE),
+                ("Tổng giá", DIVINE),
             ] {
                 after(&all, text, picture);
             }
-            assert!(!find(&all, &format!(", {time}")).elided);
-            let head = find(&all, "Đơn giá").rect;
-            let below = |seen: &&Seen| {
-                seen.text == DIVINE && (0.0..12.0).contains(&(seen.rect.top() - head.bottom()))
-            };
-            assert_eq!(all.iter().filter(below).count(), 2, "one for each column");
+            assert!(!find(&all, &format!("· {time}")).elided);
             let mut whole = all.clone();
             whole.extend(bottom(&mut bench));
             for (text, picture) in [
                 ("= 0.0407", DIVINE),
                 ("Tổng 17.54", DIVINE),
+                ("Quy đổi", DIVINE),
                 ("12", DIVINE),
                 ("10", CHAOS),
             ] {
@@ -1512,7 +1595,7 @@ mod tests {
         bench.restart();
         let all = bench.show();
         assert!(has(&all, "▶ Currency") && has(&all, "55.88") && !has(&all, "Exalted Orb"));
-        bench.click("Tên vật phẩm hoặc kho");
+        bench.click(SEARCH);
         bench.retype("exalted");
         let all = bench.show();
         for text in [
@@ -1634,7 +1717,7 @@ mod tests {
     #[test]
     fn a_search_also_adds_up_what_is_on_sale() {
         let mut bench = Bench::opened("search-sale", example());
-        bench.click("Tên vật phẩm hoặc kho");
+        bench.click(SEARCH);
         bench.retype("ring");
         find(&bottom(&mut bench), "Tổng 5 Divine Orb · 1 Món khớp");
     }

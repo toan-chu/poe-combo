@@ -2,7 +2,7 @@
 
 use super::boxes::{INSIDE, TITLE, UNKNOWN, amount, faded, line, stash_name, title};
 use super::layout::ROW;
-use super::orbs::{BODY, Ink, Orbs, SMALL};
+use super::orbs::{BODY, Ink, Orbs};
 use super::rows::{Column, Row, Rows, Sort, rows};
 use super::text::{Unit, number};
 use super::value::Line;
@@ -14,8 +14,8 @@ use eframe::egui::{
 };
 use std::collections::{HashMap, HashSet};
 
-/// The title of a column with the unit below it.
-const HEAD: f32 = 36.0;
+/// The titles of the columns.
+const HEAD: f32 = 28.0;
 /// Keeps the numbers clear of the scroll bar.
 const EDGE: f32 = 16.0;
 const INDENT: f32 = 6.0;
@@ -29,7 +29,7 @@ const SECTION: Color32 = Color32::from_rgb(26, 35, 46);
 struct Numbers {
     title: &'static str,
     width: f32,
-    /// Has the unit below its title.
+    /// Has the picture of the orb beside its title.
     money: bool,
     /// None where different currencies stand below each other, which no order would suit.
     sort: Option<Column>,
@@ -39,7 +39,7 @@ struct Numbers {
 const LISTED: [Numbers; 3] = [
     Numbers {
         title: "Tổng giá",
-        width: 108.0,
+        width: 120.0,
         money: true,
         sort: Some(Column::Value),
     },
@@ -352,7 +352,8 @@ impl<'a> Table<'a> {
         })
     }
 
-    /// One column title with the unit below it. True when the player clicked it to sort.
+    /// One column title, with the unit once its picture is there. True when the player clicked it
+    /// to sort.
     fn column(
         &self,
         ui: &mut Ui,
@@ -367,15 +368,14 @@ impl<'a> Table<'a> {
             Some(column) if column == self.sort.column => " ▲",
             _ => "",
         };
-        let (above, below) = place.split_top_bottom_at_y(place.top() + 20.0);
+        // Its name would not fit here, and the boxes on the left tell it as well.
+        let unit = unit.filter(|unit| self.orbs.picture(*unit).is_some());
+        let unit = unit.map_or_else(String::new, |unit| format!(" {}", unit.sign()));
         let ink = Ink {
             color: MUTED,
             ..BODY
         };
-        self.write(ui, above, align, &format!("{title}{arrow}"), ink);
-        if let Some(unit) = unit {
-            self.write(ui, below, align, &unit.sign().to_string(), SMALL);
-        }
+        self.write(ui, place, align, &format!("{title}{unit}{arrow}"), ink);
         sort.is_some()
             && ui
                 .interact(place, ui.scope_id().with(title), Sense::click())

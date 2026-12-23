@@ -24,6 +24,31 @@ pub struct Bento {
     pub sale: Rect,
 }
 
+/// What the bar on top holds, from the left to the right.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bar {
+    pub account: Rect,
+    pub search: Rect,
+    pub status: Rect,
+    pub button: Rect,
+}
+
+/// The search is in the middle of the page however long the texts beside it are.
+pub fn bar(whole: Rect) -> Bar {
+    let inside = whole.shrink2(vec2(14.0, 10.0));
+    let half = (whole.width() * 0.14).round().clamp(120.0, 210.0);
+    let search = Rect::from_center_size(whole.center(), vec2(2.0 * half, 34.0));
+    let (rest, button) = inside.split_left_right_at_x(inside.right() - inside.height());
+    Bar {
+        account: inside.with_max_x(search.left() - 12.0),
+        search,
+        status: rest
+            .with_min_x(search.right() + 12.0)
+            .with_max_x(button.left() - 10.0),
+        button,
+    }
+}
+
 /// `area` is what can be seen below the bar. `total` and `sale` are the heights those two boxes
 /// need. The chart takes what is left of its column.
 pub fn bento(area: Rect, total: f32, sale: f32) -> Bento {
@@ -51,6 +76,26 @@ pub fn bento(area: Rect, total: f32, sale: f32) -> Bento {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_search_sits_in_the_middle_of_the_bar_between_two_texts() {
+        for width in [920.0, 1040.0, 1500.0] {
+            let whole = Rect::from_min_size(pos2(16.0, 120.0), vec2(width - 32.0, BAR));
+            let at = bar(whole);
+            assert_eq!(at.search.center(), whole.center());
+            let parts = [at.account, at.search, at.status, at.button];
+            for pair in parts.windows(2) {
+                assert!(pair[0].right() + 8.0 <= pair[1].left(), "{width}: {pair:?}");
+            }
+            assert!(parts.iter().all(|part| whole.contains_rect(*part)));
+            assert!(
+                at.account.width() >= 270.0 && at.status.width() >= 220.0,
+                "{width}"
+            );
+            assert!(at.button.width() == at.button.height() && at.button.height() >= 52.0);
+        }
+    }
+
     #[test]
     fn the_first_screen_shows_four_boxes_and_the_title_of_the_fifth() {
         for (width, height, left, group) in [

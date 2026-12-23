@@ -4,6 +4,7 @@
 //! Times are Unix milliseconds. Money is counted in Divine Orbs and converted when shown.
 
 pub mod boxes;
+pub mod button;
 #[cfg(test)]
 pub mod fake;
 pub mod http;
