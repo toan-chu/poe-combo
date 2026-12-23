@@ -36,8 +36,6 @@ pub enum Event {
 pub const BLOCKED_UNTIL: &str = "trade_blocked_until";
 /// The setting that tells when the site asked for that pause.
 const BLOCKED_AT: &str = "trade_blocked_at";
-/// The third refusal in a row ends a refresh.
-const ATTEMPTS: usize = 3;
 /// Written next to every refresh, for when stashes come from another place too.
 const SOURCE: &str = "trade";
 
@@ -110,26 +108,26 @@ impl Engine {
         }
     }
 
-    /// Waits as long as the trade site asks, and starts over.
+    /// Sits out a pause from before the app was restarted, and remembers every new one.
     fn read_stash(&mut self, profile: &Profile, job: &Job) -> Answer<StashRead> {
-        let mut attempt = 1;
-        loop {
-            let now = job.clock.now();
-            if let Some(until) = self.blocked_until(now)? {
-                (job.report)(Progress::Waiting { until });
-                job.clock.sleep(until - now)?;
-            }
-            match self.stash.read(profile, job) {
-                Err(SourceError::Limited { until }) => {
-                    self.block(job.clock.now(), until)?;
-                    if attempt == ATTEMPTS {
-                        return Err(SourceError::Limited { until });
-                    }
-                    attempt += 1;
-                }
-                answer => return answer,
-            }
+        let now = job.clock.now();
+        if let Some(until) = self.blocked_until(now)? {
+            (job.report)(Progress::Blocked { until });
+            job.clock.sleep(until - now)?;
         }
+        let Self { store, stash, .. } = self;
+        let report = |progress| {
+            if let Progress::Blocked { until } = progress {
+                // The source sits it out in any case. Only a restart would not know about it.
+                let _ = block(store, job.clock.now(), until);
+            }
+            (job.report)(progress);
+        };
+        let job = Job {
+            clock: job.clock,
+            report: &report,
+        };
+        stash.read(profile, &job)
     }
 
     /// The end of a pause the trade site asked for, now or before the app was restarted.
@@ -142,22 +140,22 @@ impl Engine {
             // The computer's clock was set back since: the same pause, counted from now.
             Some(at) if at > now => {
                 let until = now + (until - at);
-                self.block(now, until)?;
+                block(&self.store, now, until)?;
                 Ok(Some(until))
             }
             _ => Ok(Some(until)),
         }
     }
 
-    fn block(&self, at: i64, until: i64) -> Answer<()> {
-        self.store.set_setting(BLOCKED_AT, &at.to_string())?;
-        self.store.set_setting(BLOCKED_UNTIL, &until.to_string())
-    }
-
     fn time(&self, key: &str) -> Answer<Option<i64>> {
         let time = self.store.setting(key)?;
         Ok(time.and_then(|time| time.parse().ok()))
     }
+}
+
+fn block(store: &Store, at: i64, until: i64) -> Answer<()> {
+    store.set_setting(BLOCKED_AT, &at.to_string())?;
+    store.set_setting(BLOCKED_UNTIL, &until.to_string())
 }
 
 /// The last refresh that was told to stop. Every one before it has to stop too.
@@ -357,13 +355,24 @@ mod tests {
         http.answer_with(vec![reply(429, &[("Retry-After", "120")], "")]);
         let seen = run(&mut engine, &profile, &http.clock);
         assert!(
-            seen.contains(&Event::Progress(Progress::Waiting { until: 120_400 }))
+            seen.contains(&Event::Progress(Progress::Blocked { until: 120_400 }))
                 && seen.contains(&Event::Saved)
         );
         assert_eq!(
             engine.store.setting(BLOCKED_UNTIL).unwrap().as_deref(),
             Some("120400")
         );
+    }
+
+    #[test]
+    fn a_block_in_the_middle_does_not_start_the_reading_over() {
+        let items = (0..80).map(|n| orb(n, &format!("Orb {n}"), 1)).collect();
+        let (http, mut engine, profile) = engine(items);
+        http.site.lock().unwrap().block_at = vec![6];
+        let seen = run(&mut engine, &profile, &http.clock);
+        assert!(seen.contains(&Event::Saved), "{seen:?}");
+        let refused = http.site.lock().unwrap().refused;
+        assert_eq!((refused, http.fetches()), (1, 8 + refused));
     }
 
     #[test]
@@ -387,8 +396,8 @@ mod tests {
         assert_eq!(
             seen,
             [
-                Event::Progress(Progress::Waiting { until: 60_000 }),
-                Event::Progress(Progress::Searching),
+                Event::Progress(Progress::Blocked { until: 60_000 }),
+                Event::Progress(Progress::Searching { until: None }),
                 Event::Failed(SourceError::Refused(403)),
             ]
         );
@@ -434,7 +443,7 @@ mod tests {
             .unwrap();
         let http = FakeHttp::with(vec![orb(1, "Divine Orb", 3)]);
         let mut worker = Worker::start(&file, http.connect(), Arc::new(|| {})).unwrap();
-        let waiting = |event: &Event| matches!(event, Event::Progress(Progress::Waiting { .. }));
+        let waiting = |event: &Event| matches!(event, Event::Progress(Progress::Blocked { .. }));
 
         worker.refresh(&profile);
         wait_for(&worker, waiting);
@@ -481,7 +490,7 @@ mod tests {
         http.clock.sleep(-40_000_000).unwrap();
         let until = http.clock.now() + 120_000;
         let seen = run(&mut engine, &profile, &http.clock);
-        assert_eq!(seen[0], Event::Progress(Progress::Waiting { until }));
+        assert_eq!(seen[0], Event::Progress(Progress::Blocked { until }));
         assert!(seen.contains(&Event::Saved));
     }
 

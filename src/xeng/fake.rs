@@ -111,8 +111,20 @@ pub struct FakeSite {
     /// The fullest any rate limit window has ever been, 1.0 being the site's own limit.
     pub peak: f64,
     pub ninja_down: bool,
-    /// Items without a price come last whichever way the search is sorted.
-    pub unpriced_last: bool,
+    /// Lists the items without a price first. They come last otherwise, whichever way it is sorted.
+    pub unpriced_first: bool,
+    /// The last item is gone after this many searches, 0 for never.
+    pub used_up_after: usize,
+    /// The site does not know the filter for stack sizes.
+    pub no_stack_filter: bool,
+    /// How many searches in five minutes the site takes before it blocks every call for ten
+    /// minutes. It never tells this limit. 0 for no such limit.
+    pub untold: usize,
+    /// The calls to block for ten minutes, counted from 1.
+    pub block_at: Vec<usize>,
+    /// How many calls were refused because of that.
+    pub refused: usize,
+    blocked_until: i64,
     sent: [Vec<i64>; 2],
 }
 
@@ -169,12 +181,24 @@ impl Http for FakeHttp {
         if !site.answers.is_empty() {
             return Ok(site.answers.remove(0));
         }
+        if site.blocks(reading, now) {
+            site.refused += 1;
+            let why = r#"{"error":{"code":3,"message":"Rate limit exceeded"}}"#;
+            return Ok(reply(429, &[("Retry-After", "600")], why));
+        }
+        if site.no_stack_filter && request.body.iter().any(|body| body.contains("stack_size")) {
+            let why = r#"{"error":{"code":2,"message":"Invalid query"}}"#;
+            return Ok(reply(400, &[], why));
+        }
         let headers = site.count(usize::from(reading), now);
         let body = if reading {
             site.read(&request.url)
         } else {
             site.search(request.body.as_ref().expect("a search has a body"))
         };
+        if !reading && site.used_up_after == site.sent[0].len() {
+            site.items.pop();
+        }
         Ok(Response {
             status: 200,
             headers,
@@ -190,6 +214,15 @@ const LIMITS: [&[(usize, i64)]; 2] = [
 ];
 
 impl FakeSite {
+    fn blocks(&mut self, reading: bool, now: i64) -> bool {
+        let lately = self.sent[0].iter().filter(|at| **at > now - 300_000);
+        let too_many = !reading && self.untold > 0 && lately.count() >= self.untold;
+        if too_many || self.block_at.contains(&self.calls.len()) {
+            self.blocked_until = self.blocked_until.max(now + 600_000);
+        }
+        now < self.blocked_until
+    }
+
     fn count(&mut self, lane: usize, now: i64) -> Vec<(String, String)> {
         self.sent[lane].push(now);
         let (mut limits, mut state) = (vec![], vec![]);
@@ -213,7 +246,9 @@ impl FakeSite {
         let kind = &filters["type_filters"]["filters"];
         let any_price = filters["trade_filters"]["filters"]["sale_type"]["option"] == "any";
         let anywhere = asked["query"]["status"]["option"] == "any";
-        let mut found: Vec<String> = self
+        let stack = &filters["misc_filters"]["filters"]["stack_size"];
+        let stack = stack["min"].as_u64().unwrap_or(0)..=stack["max"].as_u64().unwrap_or(u64::MAX);
+        let (mut priced, unpriced): (Vec<&FakeItem>, Vec<&FakeItem>) = self
             .items
             .iter()
             .filter(|item| anywhere || item.merchant)
@@ -228,14 +263,18 @@ impl FakeSite {
                 }
                 None => true,
             })
-            .map(|item| id(item.id))
-            .collect();
-        let total = found.len();
-        if asked["sort"]["price"] == "desc" && !self.unpriced_last {
-            found.reverse();
+            .filter(|item| stack.contains(&u64::from(item.stack)))
+            .partition(|item| item.price.is_some());
+        if asked["sort"]["price"] == "desc" {
+            priced.reverse();
         }
-        found.truncate(100);
-        json!({"id": "Q", "total": total, "result": found})
+        let found = if self.unpriced_first {
+            [unpriced, priced].concat()
+        } else {
+            [priced, unpriced].concat()
+        };
+        let shown: Vec<String> = found.iter().take(100).map(|item| id(item.id)).collect();
+        json!({"id": "Q", "total": found.len(), "result": shown})
     }
 
     fn read(&self, url: &str) -> Value {
@@ -254,6 +293,9 @@ impl FakeSite {
             let mut listing = json!({"stash": {"name": item.stash}});
             if let Some((amount, currency)) = item.price {
                 listing["price"] = json!({"type": "~b/o", "amount": amount, "currency": currency});
+            }
+            if item.merchant {
+                listing["fee"] = json!(150);
             }
             let mut details =
                 json!({"name": item.name, "typeLine": item.base, "baseType": item.base});

@@ -103,13 +103,33 @@ impl From<rusqlite::Error> for SourceError {
     }
 }
 
-/// What a running refresh is doing.
+/// What a running refresh is doing. `until` is when it goes on, while it waits for its turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Progress {
-    Searching,
-    Reading { done: u32, total: u32 },
-    Waiting { until: i64 },
+    Searching {
+        until: Option<i64>,
+    },
+    Reading {
+        done: u32,
+        total: u32,
+        until: Option<i64>,
+    },
+    /// The trade site refused a call and takes no other before `until`.
+    Blocked {
+        until: i64,
+    },
     Pricing,
+}
+
+impl Progress {
+    /// When the refresh goes on, None unless it is waiting.
+    pub fn until(self) -> Option<i64> {
+        match self {
+            Self::Searching { until } | Self::Reading { until, .. } => until,
+            Self::Blocked { until } => Some(until),
+            Self::Pricing => None,
+        }
+    }
 }
 
 pub trait Clock {

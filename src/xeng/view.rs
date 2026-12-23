@@ -235,7 +235,7 @@ impl Desk {
     fn refresh(&mut self) {
         if let Some(profile) = &self.profile {
             self.worker.refresh(profile);
-            self.progress = Some(Progress::Searching);
+            self.progress = Some(Progress::Searching { until: None });
             self.notice = None;
         }
     }
@@ -469,7 +469,11 @@ impl Desk {
             (None, Some(snapshot)) => (updated(snapshot), MUTED),
             (None, None) => ("Chưa tải lần nào".into(), MUTED),
         };
-        if matches!(self.progress, Some(Progress::Waiting { .. })) {
+        if self
+            .progress
+            .is_some_and(|progress| progress.until().is_some())
+        {
+            // For the seconds that are left.
             ui.ctx().request_repaint_after(Duration::from_secs(1));
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -499,14 +503,15 @@ pub fn should_refresh_on_open(
 }
 
 pub fn progress_text(progress: &Progress, now: i64) -> String {
-    match progress {
-        Progress::Searching => "Đang tìm đồ trong kho công khai".into(),
-        Progress::Reading { done, total } => format!("Đã đọc {done}/{total} món"),
-        Progress::Waiting { until } => format!(
-            "Đang chờ trang giao dịch, tiếp tục sau {}",
-            countdown(until - now)
-        ),
-        Progress::Pricing => "Đang lấy giá từ poe.ninja".into(),
+    let (step, next) = match progress {
+        Progress::Searching { .. } => ("Đang tìm đồ trong kho công khai".into(), "tìm tiếp"),
+        Progress::Reading { done, total, .. } => (format!("Đã đọc {done}/{total} món"), "đọc tiếp"),
+        Progress::Blocked { .. } => ("Trang giao dịch tạm chặn".into(), "tự đọc tiếp"),
+        Progress::Pricing => ("Đang lấy giá từ poe.ninja".into(), ""),
+    };
+    match progress.until() {
+        Some(until) => format!("{step}, {next} sau {}", countdown(until - now)),
+        None => step,
     }
 }
 
@@ -905,21 +910,30 @@ mod tests {
     }
 
     #[test]
-    fn progress_is_told_in_words() {
+    fn progress_is_told_in_words_even_while_it_waits() {
+        let reading = |until| Progress::Reading {
+            done: 180,
+            total: 400,
+            until,
+        };
+        let later = NOW + 150_100;
         for (progress, text) in [
-            (Progress::Searching, "Đang tìm đồ trong kho công khai"),
             (
-                Progress::Reading {
-                    done: 180,
-                    total: 400,
-                },
-                "Đã đọc 180/400 món",
+                Progress::Searching { until: None },
+                "Đang tìm đồ trong kho công khai",
             ),
             (
-                Progress::Waiting {
-                    until: NOW + 150_100,
-                },
-                "Đang chờ trang giao dịch, tiếp tục sau 2:31",
+                Progress::Searching { until: Some(later) },
+                "Đang tìm đồ trong kho công khai, tìm tiếp sau 2:31",
+            ),
+            (reading(None), "Đã đọc 180/400 món"),
+            (
+                reading(Some(later)),
+                "Đã đọc 180/400 món, đọc tiếp sau 2:31",
+            ),
+            (
+                Progress::Blocked { until: later },
+                "Trang giao dịch tạm chặn, tự đọc tiếp sau 2:31",
             ),
             (Progress::Pricing, "Đang lấy giá từ poe.ninja"),
         ] {
@@ -937,8 +951,11 @@ mod tests {
         bench.page.left(start + 10 * MINUTE);
         bench.page.opened(&bench.ctx, start + 14 * MINUTE);
         assert!(has(&bench.show(), "Tải lại"));
+        let mut site = bench.http.site.lock().unwrap(); // so that there is time to stop it
+        site.block_at = vec![site.calls.len() + 1];
+        drop(site);
         bench.click("Tải lại");
-        assert!(has(&bench.show(), "Dừng"));
+        bench.wait("Trang giao dịch tạm chặn");
         bench.click("Dừng");
         bench.wait("Đã dừng");
         bench.page.left(start + 20 * MINUTE);
@@ -1064,11 +1081,11 @@ mod tests {
             .set_setting("trade_blocked_until", &(bench.now + 600_000).to_string())
             .unwrap();
         bench.click("Tải lại");
-        bench.wait("Đang chờ trang giao dịch");
+        bench.wait("Trang giao dịch tạm chặn");
         bench.click("Đổi");
         bench.wait("Conquerors of Wraeclast"); // the list arrives although the old refresh waits ten minutes
         bench.click("Hủy");
-        assert!(has(&bench.show(), "Đang chờ trang giao dịch"));
+        assert!(has(&bench.show(), "Trang giao dịch tạm chặn"));
         store.set_setting("trade_blocked_until", "0").unwrap();
         bench.click("Đổi");
         bench.wait("Lưu và tải kho");
