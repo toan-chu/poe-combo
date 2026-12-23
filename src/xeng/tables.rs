@@ -142,9 +142,9 @@ impl<'a> Table<'a> {
     pub fn list(&self, ui: &mut Ui) -> Clicked {
         let view = self.rows();
         let remark = if self.searching() {
-            format!("{} dòng khớp · {}", view.count, self.sum(view.total))
+            format!("{} Món khớp · {}", view.count, self.sum(view.total))
         } else {
-            format!("{} dòng", view.count)
+            format!("{} Món", view.count)
         };
         headline(ui, "Danh sách", &remark);
         if view.rows.is_empty() {
@@ -164,17 +164,11 @@ impl<'a> Table<'a> {
         let mut remark = String::new();
         if view.count > 0 {
             let what = if self.searching() {
-                "món khớp"
+                "Món khớp"
             } else {
-                "món"
+                "Món"
             };
             remark = format!("Tổng {} · {} {what}", self.sum(view.total), view.count);
-            let unknown =
-                |row: &&Row| matches!(row, Row::Item { line, gone: false } if line.unit.is_none());
-            let unknown = view.rows.iter().filter(unknown).count();
-            if unknown > 0 {
-                remark += &format!(" · {unknown} món chưa quy đổi được");
-            }
         }
         headline(ui, "Đang treo bán · Merchant's Tab", &remark);
         if view.rows.is_empty() {
@@ -258,7 +252,7 @@ impl<'a> Table<'a> {
                         let total = self.money(Some(total), self.rate_when(gone));
                         let strip = Strip {
                             name: (format!("{arrow} {}", stash_name(name)), GOLD),
-                            numbers: vec![(total, TEXT), (format!("{count} dòng"), MUTED)],
+                            numbers: vec![(total, TEXT), (format!("{count} Món"), MUTED)],
                             icon: None,
                             fill: SECTION,
                             gone,

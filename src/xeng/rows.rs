@@ -143,7 +143,7 @@ fn sections<'a>(
     sections
 }
 
-/// Items without a price stay last whichever way the column is sorted.
+/// An item without a price is worth nothing here.
 fn in_order(a: &(String, &Line), b: &(String, &Line), sort: Sort) -> Ordering {
     let way = |order: Ordering| {
         if sort.descending {
@@ -152,9 +152,8 @@ fn in_order(a: &(String, &Line), b: &(String, &Line), sort: Sort) -> Ordering {
             order
         }
     };
-    let money = |a: Option<f64>, b: Option<f64>| match (a, b) {
-        (Some(a), Some(b)) => way(a.total_cmp(&b)),
-        (a, b) => b.is_some().cmp(&a.is_some()),
+    let money = |a: Option<f64>, b: Option<f64>| {
+        way(a.unwrap_or_default().total_cmp(&b.unwrap_or_default()))
     };
     let names = a.0.cmp(&b.0);
     match sort.column {
@@ -289,7 +288,7 @@ mod tests {
     }
 
     #[test]
-    fn sorting_stays_inside_a_stash_and_keeps_unpriced_items_last() {
+    fn sorting_stays_inside_a_stash_and_no_price_counts_as_nothing() {
         let now = example();
         let sorted = |column, descending| {
             shown(&rows(
@@ -303,7 +302,7 @@ mod tests {
         };
         assert_eq!(
             sorted(Column::Value, false),
-            ["Eshtera's Path", "Kalandra's Touch", "Heavy Belt"]
+            ["Heavy Belt", "Eshtera's Path", "Kalandra's Touch"]
         );
         assert_eq!(
             sorted(Column::Unit, true),

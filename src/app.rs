@@ -808,7 +808,7 @@ impl App {
                 artwork.backdrop(ui);
                 let tagline = match self.page {
                     Page::Combo => "One button, a whole combo",
-                    Page::Xeng => "Theo dõi giá trị kho đồ",
+                    Page::Xeng => "Làm giàu không khó, khó quá thì mình nạp",
                 };
                 let banner = artwork.banner(ui, tagline);
                 self.module_buttons(ui, banner);
@@ -1311,8 +1311,16 @@ mod tests {
             .session
             .arm(crate::combo::WindowId { handle: 1, pid: 2 });
         for (button, there, gone) in [
-            ("XèngPOE", "Theo dõi giá trị kho đồ", "Combo 1"),
-            ("● Combo", "Combo 1", "Theo dõi giá trị kho đồ"),
+            (
+                "XèngPOE",
+                "Làm giàu không khó, khó quá thì mình nạp",
+                "Combo 1",
+            ),
+            (
+                "● Combo",
+                "Combo 1",
+                "Làm giàu không khó, khó quá thì mình nạp",
+            ),
         ] {
             click(&ctx, &mut app, button);
             let texts = shown(&ctx, &mut app, vec![]);

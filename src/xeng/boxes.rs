@@ -3,7 +3,7 @@
 use super::rows::vanished;
 use super::store::Point;
 use super::text::{Unit, change, day_and_hour, difference, local_time, midnight, number};
-use super::value::{Line, Snapshot, total, unpriced};
+use super::value::{Line, Snapshot, total};
 use crate::appearance::{self, GOLD, GREEN, LINE, MUTED, RED, TEXT};
 use eframe::egui::{
     Align, Button, Color32, FontId, Label, Layout, Rangef, Rect, RichText, Sense, StrokeKind, Ui,
@@ -22,8 +22,8 @@ const AMOUNT: f32 = 36.0;
 const CHANGE: f32 = 20.0;
 const NOTE: f32 = 17.0;
 
-/// Stands for an amount nobody knows.
-pub const UNKNOWN: &str = "—";
+/// Stands for an amount nobody knows. It counts as nothing.
+pub const UNKNOWN: &str = "N/A";
 
 /// One box at an exact place. Nothing inside can push the rest of the page around.
 pub fn boxed(ui: &mut Ui, place: Rect, name: &str, margin: Vec2, contents: impl FnOnce(&mut Ui)) {
@@ -83,16 +83,9 @@ pub fn total_height(notes: usize) -> f32 {
     2.0 * INSIDE.y + TITLE + AMOUNT + CHANGE + NOTE * (1 + notes) as f32
 }
 
-/// What the total leaves out. True marks the stashes that vanished since the refresh before.
+/// What is missing. True marks the stashes that vanished since the refresh before.
 pub fn notes(now: &Snapshot, before: Option<&Snapshot>, unit: Unit) -> Vec<(String, bool)> {
     let mut notes = Vec::new();
-    let unknown = unpriced(&now.list);
-    if unknown > 0 {
-        notes.push((
-            format!("{unknown} món chưa có giá, không tính vào tổng"),
-            false,
-        ));
-    }
     if now.missing > 0 {
         notes.push((format!("Thiếu {} món", now.missing), false));
     }

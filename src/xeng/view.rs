@@ -1124,7 +1124,6 @@ mod tests {
                 "128.28 Divine Orb",
                 "+27.89 (+27.8%)",
                 &before,
-                "1 món chưa có giá, không tính vào tổng",
                 "Thiếu 2 món",
                 "Dump 1 0.386 Divine Orb",
                 "Biểu đồ",
@@ -1141,6 +1140,7 @@ mod tests {
             assert!(gone.struck && gone.color == FADED);
             assert_eq!(find(&all, "+27.89 (+27.8%)").color, appearance::GREEN);
             assert!(!has(&all, "use of"), "egui reports two parts sharing an id");
+            assert!(!has(&all, "chưa có giá"), "the list says N/A instead");
         }
     }
 
@@ -1210,7 +1210,7 @@ mod tests {
     }
 
     #[test]
-    fn without_a_price_every_amount_is_a_dash() {
+    fn without_a_price_every_amount_is_not_available() {
         let unpriced = Snapshot {
             finished_at: NOW,
             list: vec![line("Currency", "Divine Orb", "", Rarity::Other, 3, None)],
@@ -1218,10 +1218,10 @@ mod tests {
         };
         let all = Bench::opened("unpriced", Some(vec![unpriced])).show();
         for text in [
-            "—",
-            "1 Divine Orb = — Chaos Orb",
-            "1 Chaos Orb = — Divine Orb",
-            "1 món chưa có giá, không tính vào tổng",
+            "3",
+            "N/A",
+            "1 Divine Orb = N/A Chaos Orb",
+            "1 Chaos Orb = N/A Divine Orb",
         ] {
             find(&all, text);
         }
@@ -1287,12 +1287,13 @@ mod tests {
             };
             let all = bench.show();
             for text in [
-                "6 dòng",
+                "6 Món",
                 "Tổng giá ▼",
                 "▼ Quad 1",
                 "72.4",
                 "Kalandra's Touch Ring",
-                "—",
+                "N/A",
+                "3 Món",
                 "▼ Currency",
                 "55.88",
                 "0.00333",
@@ -1304,7 +1305,7 @@ mod tests {
             }
             let all = bottom(&mut bench);
             for text in [
-                "Tổng 17.54 Divine Orb · 4 món",
+                "Tổng 17.54 Divine Orb · 4 Món",
                 "▼ Shop 1",
                 "17.13",
                 "40 Exalted Orb",
@@ -1333,7 +1334,7 @@ mod tests {
         }
         let all = bottom(&mut bench);
         for text in [
-            "Tổng 431.48 Chaos Orb · 4 món",
+            "Tổng 431.48 Chaos Orb · 4 Món",
             "12 Divine Orb",
             "295.2",
             "40 Exalted Orb",
@@ -1373,7 +1374,7 @@ mod tests {
             assert!(seen.struck && seen.color == FADED, "{text}");
         }
         assert!(!find(&all, "▼ Currency").struck);
-        find(&all, "6 dòng"); // the vanished stash is not counted
+        find(&all, "6 Món"); // the vanished stash is not counted
     }
 
     #[test]
@@ -1399,7 +1400,7 @@ mod tests {
         bench.retype("exalted");
         let all = bench.show();
         for text in [
-            "1 dòng khớp · 3 Divine Orb",
+            "1 Món khớp · 3 Divine Orb",
             "▼ Currency",
             "Exalted Orb",
             "128.28 Divine Orb",
@@ -1519,11 +1520,11 @@ mod tests {
         let mut bench = Bench::opened("search-sale", example());
         bench.click("Tên vật phẩm hoặc kho");
         bench.retype("ring");
-        find(&bottom(&mut bench), "Tổng 5 Divine Orb · 1 món khớp");
+        find(&bottom(&mut bench), "Tổng 5 Divine Orb · 1 Món khớp");
     }
 
     #[test]
-    fn an_asking_price_nobody_can_convert_is_counted_beside_the_total() {
+    fn an_asking_price_nobody_can_convert_is_not_available_and_counts_as_nothing() {
         let mut saved = example().unwrap();
         saved[1].sale[0].ask = Some(Ask {
             amount: 3.0,
@@ -1533,10 +1534,8 @@ mod tests {
         let mut bench = Bench::opened("unknown", Some(saved));
         let all = bottom(&mut bench);
         find(&all, "3 mirror-shard");
-        find(
-            &all,
-            "Tổng 5.54 Divine Orb · 4 món · 1 món chưa quy đổi được",
-        );
+        find(&all, "N/A");
+        find(&all, "Tổng 5.54 Divine Orb · 4 Món");
     }
 
     #[test]
