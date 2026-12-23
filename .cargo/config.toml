@@ -1,0 +1,4 @@
+# Puts the Visual C++ runtime inside the EXE, so a released copy also starts on a Windows where
+# nobody installed the redistributable. Other toolchains are not affected.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
