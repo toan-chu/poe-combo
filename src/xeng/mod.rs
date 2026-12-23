@@ -146,6 +146,10 @@ pub struct Job<'a> {
 
 pub trait StashSource {
     fn read(&mut self, profile: &Profile, job: &Job) -> Answer<StashRead>;
+    /// What must not be forgotten when the app is closed, in the source's own words.
+    fn notes(&self) -> String;
+    /// Takes those notes back after a restart.
+    fn recall(&mut self, notes: &str, now: i64);
 }
 
 #[derive(Clone, Debug, PartialEq)]

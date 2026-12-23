@@ -1,18 +1,19 @@
 //! Keeps every call to the trade site within three quarters of the limits it reports, so the
-//! player can still search in the browser, and clear of the one limit it never reports.
+//! player can still search in the browser, and clear of the limits it never reports.
 
 use super::http::Response;
 use std::collections::VecDeque;
 
 /// Between two calls while the site has not told its limits yet.
 const SPACING: i64 = 2_000;
-/// Too many searches also make the site block every call from the player's network for ten minutes,
-/// and it never says how many that is. Others counted 9, 14 and 15 in five minutes, 8 have passed.
-const UNTOLD: i64 = 300_000;
-const SEARCHES: i64 = 8;
-/// No block makes the app go any slower than this in five minutes. Nine reads have always passed.
-const FEWEST_SEARCHES: i64 = 3;
-const FEWEST_READS: i64 = 9;
+/// Too many calls of either kind also make the site block the player's whole network for ten
+/// minutes, and it never says how many that is. In December 2026 it took some 33 within two
+/// minutes, and another time 95 within 36 minutes, with never more than 30 in ten of those. These
+/// are three quarters of that, as calls and milliseconds.
+const LATELY: (i64, i64) = (22, 600_000);
+const LONG: (i64, i64) = (70, 5_400_000);
+/// No block makes the app go any slower than this in ten minutes.
+const FEWEST_CALLS: i64 = 8;
 
 /// The site counts searches and reads apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,47 +33,46 @@ struct Window {
     locked: i64,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Lane {
     /// As last reported by the site.
     windows: Vec<Window>,
     seen_at: i64,
     sent: VecDeque<i64>,
-    /// The most calls in five minutes, whatever the site reports.
-    most: i64,
-    /// What `most` never goes below.
-    fewest: i64,
 }
 
 #[derive(Debug)]
 pub struct RateLimiter {
     search: Lane,
     fetch: Lane,
+    /// The most calls of both kinds in ten minutes, whatever the site reports.
+    most: i64,
 }
 
 impl Default for RateLimiter {
     fn default() -> Self {
-        let lane = |most, fewest| Lane {
-            windows: Vec::new(),
-            seen_at: 0,
-            sent: VecDeque::new(),
-            most,
-            fewest,
-        };
         Self {
-            search: lane(SEARCHES, FEWEST_SEARCHES),
-            fetch: lane(i64::MAX, FEWEST_READS),
+            search: Lane::default(),
+            fetch: Lane::default(),
+            most: LATELY.0,
         }
     }
 }
 
 impl RateLimiter {
     /// How long to hold the next call. 0 means it may go now.
-    pub fn wait_ms(&self, bucket: Bucket, now: i64) -> i64 {
-        match bucket {
-            Bucket::Search => self.search.wait_ms(now),
-            Bucket::Fetch => self.fetch.wait_ms(now),
-        }
+    pub fn wait_ms(&mut self, bucket: Bucket, now: i64) -> i64 {
+        self.set_back(now);
+        let lane = match bucket {
+            Bucket::Search => &self.search,
+            Bucket::Fetch => &self.fetch,
+        };
+        let untold = |most, period| {
+            let calls = [&self.search, &self.fetch].map(|lane| lane.untold(period, now));
+            wait_for(calls.concat(), most, period, now)
+        };
+        let wait = untold(self.most, LATELY.1).max(untold(LONG.0, LONG.1));
+        wait.max(lane.wait_ms(now))
     }
 
     pub fn sent(&mut self, bucket: Bucket, now: i64) {
@@ -87,10 +87,35 @@ impl RateLimiter {
     /// The site blocked every call without naming a limit, so half of what it took is the most
     /// from now on, until the app is closed. After a few calls only, the cause lies elsewhere.
     pub fn blocked(&mut self, now: i64) {
-        for lane in [&mut self.search, &mut self.fetch] {
-            let took = lane.sent.iter().filter(|at| **at > now - UNTOLD).count() as i64;
-            if took > lane.fewest {
-                lane.most = (lane.most.min(took) / 2).max(lane.fewest);
+        let sent = self.search.sent.iter().chain(&self.fetch.sent);
+        let took = sent.filter(|at| **at > now - LATELY.1).count() as i64;
+        if took > FEWEST_CALLS {
+            self.most = (self.most.min(took) / 2).max(FEWEST_CALLS);
+        }
+    }
+
+    /// When every call was made that may still count, searches first.
+    pub fn calls(&self) -> [Vec<i64>; 2] {
+        [&self.search, &self.fetch].map(|lane| lane.sent.iter().copied().collect())
+    }
+
+    /// Takes over the calls from before the app was restarted.
+    pub fn recall(&mut self, calls: [Vec<i64>; 2], now: i64) {
+        for (lane, calls) in [&mut self.search, &mut self.fetch].into_iter().zip(calls) {
+            // A time still to come was written by a clock that was wrong.
+            lane.sent = calls.into_iter().filter(|at| *at <= now).collect();
+        }
+    }
+
+    /// If the computer's clock was set back, the latest call was made just now.
+    fn set_back(&mut self, now: i64) {
+        let lanes = [&mut self.search, &mut self.fetch];
+        let latest = lanes.iter().filter_map(|lane| lane.sent.back()).max();
+        let ahead = latest.map_or(0, |latest| latest - now);
+        if ahead > 0 {
+            for lane in lanes {
+                lane.sent.iter_mut().for_each(|at| *at -= ahead);
+                lane.seen_at -= ahead;
             }
         }
     }
@@ -107,38 +132,33 @@ impl Lane {
     fn wait_ms(&self, now: i64) -> i64 {
         let last = self.sent.back().filter(|_| self.windows.is_empty());
         let spacing = last.map_or(0, |last| (last + SPACING - now).clamp(0, SPACING));
-        let five_minutes = self.windows.iter().find(|window| window.period == UNTOLD);
-        let untold = Window {
-            most: self.most,
-            period: UNTOLD,
-            others: five_minutes.map_or(0, |window| window.others),
-            locked: 0,
-        };
-        let windows = self.windows.iter().chain([&untold]);
-        let waits = windows.map(|window| self.wait_for(window, now));
+        let waits = self.windows.iter().map(|window| {
+            let locked = (self.seen_at + window.locked - now).clamp(0, window.locked);
+            let calls = self.calls(window.period, window.others, now);
+            locked.max(wait_for(calls, window.most, window.period, now))
+        });
         waits.fold(spacing, i64::max)
     }
 
-    /// No wait is longer than the window itself, even after the computer's clock was set back.
-    fn wait_for(&self, window: &Window, now: i64) -> i64 {
-        let locked = (self.seen_at + window.locked - now).clamp(0, window.locked);
-        let start = now - window.period;
-        let mut ours = self.sent.iter().filter(|at| **at > start).peekable();
-        let oldest = ours.peek().map_or(self.seen_at, |at| **at);
-        let others = if self.seen_at > start {
-            window.others
-        } else {
-            0
-        };
-        if (ours.count() as i64) + others < window.most {
-            return locked;
-        }
-        locked.max((oldest + window.period - now).clamp(0, window.period))
+    /// The calls that count towards a limit the site never tells. It does tell how many others
+    /// there were in five minutes.
+    fn untold(&self, period: i64, now: i64) -> Vec<i64> {
+        let told = self.windows.iter().filter(|known| known.period == 300_000);
+        let others = told.map(|known| known.others).max().unwrap_or(0);
+        self.calls(period, others, now)
+    }
+
+    /// When the calls within the last `period` were made. Those that were not ours may be as
+    /// recent as the answer that told of them.
+    fn calls(&self, period: i64, others: i64, now: i64) -> Vec<i64> {
+        let others = (0..others).map(|_| self.seen_at);
+        let calls = self.sent.iter().copied().chain(others);
+        calls.filter(|at| *at > now - period).collect()
     }
 
     fn sent(&mut self, now: i64) {
         if let Some(longest) = self.windows.iter().map(|window| window.period).max() {
-            self.sent.retain(|at| *at > now - longest.max(UNTOLD));
+            self.sent.retain(|at| *at > now - longest.max(LONG.1));
         }
         self.sent.push_back(now);
     }
@@ -170,6 +190,16 @@ impl Lane {
             self.windows = windows;
             self.seen_at = now;
         }
+    }
+}
+
+/// How long until fewer than `most` of these calls lie within the last `period`. Never longer than
+/// the period itself, even after the computer's clock was set back.
+fn wait_for(mut calls: Vec<i64>, most: i64, period: i64, now: i64) -> i64 {
+    calls.sort_unstable();
+    match calls.len().checked_sub(most as usize) {
+        Some(extra) => (calls[extra] + period - now).clamp(0, period),
+        None => 0,
     }
 }
 
@@ -251,30 +281,50 @@ mod tests {
     #[test]
     fn waits_out_a_lock_and_spaces_calls_until_the_first_headers() {
         let mut limiter = RateLimiter::default();
-        limiter.observe(Bucket::Search, &answer("30:300:1700"), 0);
-        assert_eq!(limiter.wait_ms(Bucket::Search, 0), 1_700_000);
+        limiter.observe(Bucket::Search, &answer("5:10:60"), 0);
+        assert_eq!(limiter.wait_ms(Bucket::Search, 0), 60_000);
         assert_eq!(limiter.wait_ms(Bucket::Fetch, 0), 0);
         limiter.sent(Bucket::Fetch, 0);
         assert_eq!(limiter.wait_ms(Bucket::Fetch, 500), 1_500);
     }
 
-    #[test]
-    fn stays_clear_of_the_limit_the_site_never_tells() {
-        let (mut limiter, mut now, mut sent) = (RateLimiter::default(), 0, vec![]);
-        for _ in 0..30 {
-            now += limiter.wait_ms(Bucket::Search, now);
-            limiter.sent(Bucket::Search, now);
+    /// Every call that goes out within `span` milliseconds, searches and reads in turn.
+    fn calls(limiter: &mut RateLimiter, from: i64, span: i64) -> Vec<i64> {
+        let (mut now, mut sent) = (from, vec![]);
+        loop {
+            let bucket = [Bucket::Search, Bucket::Fetch][usize::from(sent.len() % 5 > 0)];
+            now += limiter.wait_ms(bucket, now);
+            if now >= from + span {
+                return sent;
+            }
+            limiter.sent(bucket, now);
             sent.push(now);
-            assert!(sent.iter().filter(|at| **at > now - 300_000).count() <= 8);
-            limiter.observe(
-                Bucket::Search,
-                &answer("0:10:0,0:60:0,0:300:0,0:21600:0"),
-                now,
-            );
-            now += 500;
+            now += 400;
         }
-        assert!(sent[7] < 60_000 && sent[8] == 300_000, "{sent:?}");
-        // What the player searched in the browser counts too.
+    }
+
+    #[test]
+    fn stays_clear_of_the_limits_the_site_never_tells() {
+        let mut limiter = RateLimiter::default();
+        for bucket in [Bucket::Search, Bucket::Fetch] {
+            limiter.observe(bucket, &answer("0:10:0,0:60:0,0:300:0,0:21600:0"), 0);
+        }
+        let sent = calls(&mut limiter, 0, 20_000_000);
+        let busiest = |period: i64| {
+            let within = |at: &i64| {
+                let next = sent
+                    .iter()
+                    .filter(|call| (*at..*at + period).contains(call));
+                next.count()
+            };
+            sent.iter().map(within).max().unwrap()
+        };
+        assert_eq!((busiest(600_000), busiest(5_400_000)), (22, 70));
+        assert!(sent[21] < 80_000 && sent[22] == 600_000, "{sent:?}");
+    }
+
+    #[test]
+    fn what_the_player_does_in_the_browser_counts_too() {
         let mut limiter = RateLimiter::default();
         limiter.sent(Bucket::Search, 0);
         limiter.observe(
@@ -282,46 +332,59 @@ mod tests {
             &answer("1:10:0,1:60:0,8:300:0,8:21600:0"),
             0,
         );
-        assert_eq!(limiter.wait_ms(Bucket::Search, 1_000), 299_000);
-    }
-
-    /// How many calls go through, one every 20 seconds, before one has to wait.
-    fn at_once(limiter: &mut RateLimiter, bucket: Bucket, from: i64) -> usize {
-        let goes = |call: &i64| {
-            let now = from + call * 20_000;
-            let goes = limiter.wait_ms(bucket, now) == 0;
-            limiter.sent(bucket, now);
-            goes
-        };
-        (0..15).take_while(goes).count()
+        limiter.sent(Bucket::Fetch, 1_000);
+        limiter.observe(
+            Bucket::Fetch,
+            &answer("1:10:0,1:60:0,14:300:0,14:21600:0"),
+            1_000,
+        );
+        // 2 of ours and 20 of the browser. Nobody knows when those were made.
+        assert_eq!(limiter.wait_ms(Bucket::Fetch, 2_000), 598_000);
     }
 
     #[test]
     fn goes_half_as_fast_after_every_block() {
         let mut limiter = RateLimiter::default();
-        for (block, pace) in [8, 4, 3, 3].into_iter().enumerate() {
-            let from = block as i64 * 1_000_000;
-            assert_eq!(at_once(&mut limiter, Bucket::Search, from), pace);
+        for (block, pace) in [22, 11, 8, 8].into_iter().enumerate() {
+            let from = block as i64 * 10_000_000;
+            assert_eq!(calls(&mut limiter, from, 200_000).len(), pace);
             limiter.blocked(from + 200_000);
-        }
-        // Reads have no such limit until the site blocks them, and nine have always passed.
-        for (block, pace) in [15, 9, 9].into_iter().enumerate() {
-            let from = 10_000_000 + block as i64 * 1_000_000;
-            assert_eq!(at_once(&mut limiter, Bucket::Fetch, from), pace);
-            limiter.blocked(from + 290_000);
         }
     }
 
     #[test]
     fn a_block_after_a_few_calls_has_another_cause() {
         let mut limiter = RateLimiter::default();
-        for call in 0..3 {
-            limiter.sent(Bucket::Search, call);
-            limiter.sent(Bucket::Fetch, call);
-        }
+        calls(&mut limiter, 0, 10_000);
         limiter.blocked(10_000);
-        assert_eq!(at_once(&mut limiter, Bucket::Search, 1_000_000), 8);
-        assert_eq!(at_once(&mut limiter, Bucket::Fetch, 1_000_000), 15);
+        assert_eq!(calls(&mut limiter, 10_000_000, 200_000).len(), 22);
+    }
+
+    #[test]
+    fn tells_the_whole_wait_at_once() {
+        let mut limiter = RateLimiter::default();
+        let sent = calls(&mut limiter, 0, 200_000);
+        limiter.blocked(200_000);
+        // Eleven fit from now on, so the first twelve of these 22 have to be ten minutes old.
+        let wait = limiter.wait_ms(Bucket::Fetch, 200_000);
+        assert_eq!(200_000 + wait, sent[11] + 600_000);
+        assert_eq!(limiter.wait_ms(Bucket::Fetch, 200_000 + wait), 0);
+    }
+
+    #[test]
+    fn calls_made_before_a_restart_still_count() {
+        let mut before = RateLimiter::default();
+        let sent = calls(&mut before, 0, 200_000);
+        let mut after = RateLimiter::default();
+        after.recall(before.calls(), 300_000);
+        assert_eq!(
+            300_000 + after.wait_ms(Bucket::Fetch, 300_000),
+            sent[0] + 600_000
+        );
+        // The clock was wrong before the restart, or is wrong now. Either way it says nothing.
+        let mut after = RateLimiter::default();
+        after.recall(before.calls(), -1);
+        assert_eq!(after.wait_ms(Bucket::Fetch, 0), 0);
     }
 
     #[test]
@@ -332,5 +395,15 @@ mod tests {
         }
         limiter.observe(Bucket::Search, &answer("3:10:0"), 9_000_003);
         assert!((1..=10_000).contains(&limiter.wait_ms(Bucket::Search, 0)));
+    }
+
+    #[test]
+    fn after_a_clock_is_set_back_the_same_calls_count_from_then_on() {
+        let mut limiter = RateLimiter::default();
+        calls(&mut limiter, 100_000_000, 200_000);
+        let now = 20_000_000;
+        let wait = limiter.wait_ms(Bucket::Fetch, now);
+        assert!((1..=600_000).contains(&wait));
+        assert_eq!(limiter.wait_ms(Bucket::Fetch, now + wait), 0);
     }
 }

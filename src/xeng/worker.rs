@@ -36,6 +36,8 @@ pub enum Event {
 pub const BLOCKED_UNTIL: &str = "trade_blocked_until";
 /// The setting that tells when the site asked for that pause.
 const BLOCKED_AT: &str = "trade_blocked_at";
+/// The setting with what the source of the stashes has to remember.
+const NOTES: &str = "trade_notes";
 /// Written next to every refresh, for when stashes come from another place too.
 const SOURCE: &str = "trade";
 
@@ -53,9 +55,13 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(store: Store, connect: &Connect) -> Self {
+        let mut stash = TradeSource::new(connect());
+        if let Ok(Some(notes)) = store.setting(NOTES) {
+            stash.recall(&notes, now_ms());
+        }
         Self {
             store,
-            stash: Box::new(TradeSource::new(connect())),
+            stash: Box::new(stash),
             prices: Box::new(NinjaPrices::new(connect())),
             pictures: connect(),
         }
@@ -127,7 +133,9 @@ impl Engine {
             clock: job.clock,
             report: &report,
         };
-        stash.read(profile, &job)
+        let read = stash.read(profile, &job);
+        store.set_setting(NOTES, &stash.notes())?;
+        read
     }
 
     /// The end of a pause the trade site asked for, now or before the app was restarted.
@@ -402,6 +410,19 @@ mod tests {
             ]
         );
         assert_eq!(http.clock.now(), 60_400);
+    }
+
+    #[test]
+    fn opening_the_app_over_and_over_does_not_get_the_player_blocked() {
+        let items = (0..80).map(|n| orb(n, &format!("Orb {n}"), 1)).collect();
+        let (http, mut engine, profile) = engine(items);
+        http.site.lock().unwrap().untold = true;
+        for _ in 0..12 {
+            let seen = run(&mut engine, &profile, &http.clock);
+            assert!(seen.contains(&Event::Saved), "{seen:?}");
+            engine = Engine::new(engine.store, &http.connect());
+        }
+        assert_eq!(http.site.lock().unwrap().refused, 0);
     }
 
     #[test]
